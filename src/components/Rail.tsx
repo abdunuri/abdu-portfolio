@@ -19,6 +19,7 @@ export default function Rail() {
   }, [])
   return (
     <nav className="rail" aria-label="Sections">
+      <i className="fill" />
       {places.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={at === id ? 'true' : undefined}><span>{label}</span></a>)}
     </nav>
   )

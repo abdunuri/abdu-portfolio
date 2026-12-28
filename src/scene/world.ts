@@ -11,17 +11,18 @@ const RAD = Math.PI / 180
 const { clamp, lerp, damp } = THREE.MathUtils
 const ease = (x: number) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t) }
 
-/** Phones: how many pixels to draw at most, whatever size the page claims to be. */
-const PIXELS = 420_000
 /**
- * What to give up, in order, when a phone can't keep up. `half` draws the scene on every second frame only.
- * The page itself still scrolls and fades on every frame, which matters more to the hand than the scene does.
+ * Phones: what to give up, in order, when one can't keep up. `pixels` is a firm limit, whatever size the page claims to be.
+ * `half` draws the scene on every second frame only, which leaves time for a sharper picture. The page itself still scrolls
+ * on every frame, and that matters more to the hand.
  */
-const STEPS = [
-  { sharp: 1, mirrorEvery: 2, half: false },
-  { sharp: 0.88, mirrorEvery: 3, half: false },
-  { sharp: 0.88, mirrorEvery: 2, half: true },
-  { sharp: 0.7, mirrorEvery: 0, half: true },
+export type Step = { pixels: number; mirrorEvery: number; half: boolean; still?: boolean }
+const STEPS: Step[] = [
+  { pixels: 420_000, mirrorEvery: 2, half: false },
+  { pixels: 330_000, mirrorEvery: 3, half: false },
+  { pixels: 650_000, mirrorEvery: 2, half: true },
+  { pixels: 400_000, mirrorEvery: 2, half: true },
+  { pixels: 230_000, mirrorEvery: 0, half: true },
 ]
 /** Small phone chips that will not reach 60 full frames. They start on every second frame, instead of stuttering first. */
 const SMALL_CHIP = /Mali-(T|G31|G5[127])|Adreno \(TM\) ([345]|6[01])|PowerVR/i
@@ -39,7 +40,7 @@ function haloSprite() {
   return s
 }
 
-export type World = { highlight: (towers: number[] | null) => void; report: () => string; drawn: () => number; dispose: () => void }
+export type World = { highlight: (towers: number[] | null) => void; report: () => string; drawn: () => number; force: (step: Step) => void; dispose: () => void }
 
 /** Each place stands further along the lake. */
 const spotOf = (i: number) => new THREE.Vector3(Math.sin(i * 1.15) * 15, 0, -i * 34)
@@ -83,7 +84,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
 
   const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info')
   const chip = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-  let level = 0
+  let level = 0, mode = STEPS[0], forced = false
   let width = 1, height = 1, tall = false, ratio = Math.min(devicePixelRatio, small ? 1.6 : 1.75), screenful = 1
   let blocks: ReturnType<typeof createBlocks> | undefined
   const build = () => {
@@ -96,7 +97,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   /* Layout */
   type View = { far: number; x: number; y: number; words: THREE.Vector4; scrolls: number }
   let spans: [number, number][] = [], views: View[] = []
-  const words = sections.map((el) => el.querySelector<HTMLElement>('.words')!), rail = document.querySelector<HTMLElement>('.rail')
+  const words = sections.map((el) => el.querySelector<HTMLElement>('.words')!), line = document.querySelector<HTMLElement>('.rail .fill')
   const ruler = document.createElement('div')
   ruler.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:100svh'
   document.body.append(ruler)
@@ -132,7 +133,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     dirty = true
   }
   const resize = () => {
-    if (lite) ratio = Math.min(Math.sqrt(PIXELS / (width * height)), devicePixelRatio, 1.5) * STEPS[level].sharp
+    if (lite) ratio = Math.min(Math.sqrt(mode.pixels / (width * height)), devicePixelRatio, 1.5)
     renderer.setPixelRatio(ratio)
     renderer.setSize(width, height, false)
     camera.aspect = width / height
@@ -140,12 +141,14 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     air.resize(width * ratio, height * ratio)
   }
   /** Scroll position as a shot number. Whole numbers mean the section is resting on screen. */
-  const step = (to: number) => {
-    level = to
-    air.mirrorEvery.value = STEPS[level].mirrorEvery
-    air.waterUniforms.mirrored.value = Number(STEPS[level].mirrorEvery > 0)
+  const apply = (next: Step) => {
+    mode = next
+    air.mirrorEvery.value = mode.mirrorEvery
+    air.waterUniforms.mirrored.value = Number(mode.mirrorEvery > 0)
     resize()
   }
+
+  const step = (to: number) => { level = to; apply(STEPS[to]) }
 
   const progress = (y: number) => {
     for (let i = 0; i < spans.length; i++) if (y <= spans[i][1]) return i === 0 || y >= spans[i][0] ? i : i - 1 + (y - spans[i - 1][1]) / (spans[i][0] - spans[i - 1][1])
@@ -165,17 +168,21 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   const orbOf = (i: number, out: THREE.Vector3) => out.set(...((tall && shots[i].tallOrb) || shots[i].orb)).add(spots[i])
   const blend = (into: THREE.Color, x: string, y: string, f: number) => into.set(x).lerp(c2.set(y), f)
 
-  let seen = 0
+  let seen = 0, before = 0
   /** Judge a phone on stretches of moving frames, so one hiccup changes nothing, and step down until it keeps up. */
   const judge = (stamp: number) => {
     const gap = stamp - seen
     seen = stamp
-    if (stamp - start < 1.5 || stamp - moved > 0.3 || gap > 0.5 || document.hidden) return
+    if (stamp - start < 1.5 || stamp - moved > 0.3 || gap > 0.5 || forced || document.hidden) return
     sum += gap
     late += Number(gap > 0.021)
-    if (++count < 30) return
-    if (late > 9 && level < STEPS.length - 1) step(level + 1)
-    else if (late > 9 && sum / count > 0.05) { calm = true; dirty = true }
+    if (++count < (mode.half ? 60 : 30)) return
+    const average = sum / count, slow = mode.half ? average > 0.0205 : late > 9
+    // A softer picture that is no faster was not worth it: go back up, and stay there.
+    if (mode.half && before && average > before * 0.92 && average < 0.05) { forced = true; step(level - 1) }
+    else if (slow && level < STEPS.length - 1) { before = mode.half ? average : 0; step(level + 1) }
+    else if (slow && average > 0.05) { calm = true; dirty = true }
+    else before = 0
     sum = late = count = 0
   }
 
@@ -192,7 +199,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     if (calm && !dirty && goal === at && frames > 1) return
     if (Math.abs(goal - at) > 0.0005 || stamp - hand.seen < 1 || pulse.age < 2.5 || stamp - start < 4) moved = stamp
     // At rest a phone draws every other frame, which keeps it cool. Any touch or scroll brings all of them back.
-    if (lite && (STEPS[level].half || stamp - moved > 0.6) && ++rested % 2) return
+    if (mode.still) return
+    if (lite && (mode.half || stamp - moved > 0.6) && ++rested % 2) return
     last = stamp
     drawn++
     const began = performance.now()
@@ -297,8 +305,9 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     for (let g = 1; g < 8; g++) n[g] = lift[g] = calm ? (chosen ? (chosen.includes(g - 1) ? 1 : -1) : 0) : damp(lift[g], chosen ? (chosen.includes(g - 1) ? 1 : -1) : 0, 6, dt)
 
     /* Words */
+    // The next words stay just barely there, so the browser paints them before they are needed and not as they appear.
     words.forEach((el, k) => {
-      const shown = 1 - ease((Math.abs(at - k) - 0.1) / 0.26), o = String(Math.round(shown * 100) / 100)
+      const shown = 1 - ease((Math.abs(at - k) - 0.1) / 0.26), o = String(shown > 0 ? Math.round(shown * 100) / 100 : Math.abs(at - k) < 1.2 ? 0.004 : 0)
       if (el.style.opacity !== o) {
         el.style.opacity = o
         el.style.translate = shown === 1 || calm ? '' : `0 ${Math.round((at < k ? 1 : -1) * (1 - shown) * 34)}px`
@@ -314,9 +323,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     lens.sun.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5)
     q.beams.value = 1.15 * clamp(1.6 - Math.max(Math.abs(v.x), Math.abs(v.y)), 0, 1)
     }
-    // Set on the bar itself: a value on the root would restyle the whole page every frame.
-    const way = String(Math.round((at / (shots.length - 1)) * 500) / 500)
-    if (rail && rail.style.getPropertyValue('--way') !== way) rail.style.setProperty('--way', way)
+    // Its own layer, so that moving it repaints nothing. Only upright screens show it.
+    if (tall && line) line.style.transform = `scaleX(${(at / (shots.length - 1)).toFixed(3)})`
     const now = sections[Math.round(at)].dataset.shot!
     if (document.documentElement.dataset.at !== now) {
       document.documentElement.dataset.at = now
@@ -368,6 +376,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   return {
     highlight: (towers) => { chosen = towers; dirty = true },
     drawn: () => drawn,
+    force: (step) => { forced = true; apply(step) },
     report: () => {
       return `${lite ? `phone version, step ${level + 1} of ${STEPS.length}` : 'desktop version'}${calm ? ', movement off' : ''}\n${canvas.width} x ${canvas.height}\nscript ${work.toFixed(1)} ms\npage ${width} x ${height}\n${chip}`
     },

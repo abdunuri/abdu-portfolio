@@ -108,6 +108,8 @@ export function createBlocks(texture: THREE.Texture, count: number, lite: boolea
     const mesh = new THREE.Mesh(geometry, material)
     mesh.frustumCulled = false
     const data = (texture.image as { data: Float32Array }).data, rows = Array.from({ length: data.length / count / 4 }, (_, r) => new THREE.InstancedBufferAttribute(data.subarray(r * count * 4, (r + 1) * count * 4), 4))
+    // Hand every shape to the graphics chip at the start, not halfway through a scroll.
+    rows.forEach((row, r) => geometry.setAttribute(`row${r}`, row))
     let from = -1, to = -1
     const show = () => {
       const { x, y } = uniforms.shape.value

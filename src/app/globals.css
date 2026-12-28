@@ -3,7 +3,6 @@
   --display: 'Funnel Display Variable', 'Segoe UI', sans-serif;
   --text: 'Funnel Sans Variable', 'Segoe UI', sans-serif;
   --edge: clamp(1.25rem, 4.2vw, 5rem);
-  --way: 0;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; }
@@ -60,6 +59,8 @@ a { color: inherit; text-underline-offset: 0.25em; text-decoration-thickness: 1p
 .rail span { opacity: 0; translate: 0.4rem 0; transition: opacity 0.2s, translate 0.2s; padding: 0.1rem 0.6rem; border-radius: 99px; background: rgb(18 20 63 / 0.7); }
 .rail a:hover span, .rail a:focus-visible span { opacity: 1; translate: 0; }
 
+.rail .fill { display: none; }
+
 /* Scenes: each one rests on screen for a while, then flows into the next. */
 .shot { height: 215svh; }
 .panel { position: sticky; top: 0; min-height: 100svh; display: flex; align-items: flex-end; padding: 5rem var(--edge) clamp(1.5rem, 4.5vh, 3rem); }
@@ -107,6 +108,7 @@ html:not(.scene-ready) .shot { height: auto; background: linear-gradient(#12143f
 html:not(.scene-ready) .shot:nth-child(2) { background: linear-gradient(#071c44, #155c8c); }
 html:not(.scene-ready) section:nth-child(even) .shot { background: linear-gradient(#1b2a68, #3f4f9e 80%, #7a5a94); }
 
+.wordless .words { display: none; }
 .fps { position: fixed; left: 0.6rem; top: 4.4rem; z-index: 9; padding: 0.6rem 0.8rem; border-radius: 0.6rem; background: #000; color: #fff; font: 600 0.85rem/1.45 ui-monospace, monospace; white-space: pre-line; pointer-events: none; }
 
 .lost { min-height: 100svh; display: grid; align-content: center; justify-items: start; gap: 1.2rem; padding: var(--edge); background: linear-gradient(#12143f, #4a3a8f 70%, #9a5a94); }
@@ -123,7 +125,7 @@ html:not(.scene-ready) section:nth-child(even) .shot { background: linear-gradie
   h2, .left h2, .right h2 { font-size: clamp(2.3rem, 9.5vw, 4.4rem); }
   .rail { inset: 0 0 auto; translate: 0; display: block; height: 3px; }
   .rail a { display: none; }
-  .rail::before { content: ''; position: absolute; inset: 0; background: #fff; transform-origin: left; scale: var(--way) 1; }
+  .rail .fill { display: block; position: absolute; inset: 0; background: #fff; transform: scaleX(0); transform-origin: left; will-change: transform; }
 }
 @media (max-width: 480px) {
   body { font-size: 1.05rem; }
