@@ -63,8 +63,14 @@ const place = /* glsl */ `
 float bEdge = min(.07, .32 * min(bSize.x, min(bSize.y, bSize.z)));
 vec3 transformed = bPlace + spin(bTurn, sign(position) * max(vec3(0.), bSize * .5 - bEdge) + normal * bEdge);`
 
+/** Phones are slow at reading textures here, so they get the two shapes as plain vertex data instead. */
+const PARTS = ['a0', 'a1', 'a2', 'a3', 'b0', 'b1', 'b2', 'b3']
+const headLite = PARTS.reduce((code, p) => code.replace(`${p} = row(shape.${p[0] === 'a' ? 'x' : 'y'}, ${p[1]}.)`, `${p} = ${p}In`), head)
+  .replace('attribute float id;', `attribute float id;\n${PARTS.map((p) => `attribute vec4 ${p}In;`).join('\n')}`)
+  .replace(/uniform sampler2D parts;|vec4 row\(.*\n/g, '')
+
 /** Phones: plain boxes, lit once per corner, in one pass. */
-const lightVertex = head + /* glsl */ `
+const lightVertex = headLite + /* glsl */ `
 uniform vec3 keyWay, keyLight, lampAt, lampLight, skyLight, waterLight, haze, lamp, air;
 varying vec3 vColour;
 void main() {
@@ -101,7 +107,17 @@ export function createBlocks(texture: THREE.Texture, count: number, lite: boolea
     const material = new THREE.ShaderMaterial({ uniforms, vertexShader: lightVertex, fragmentShader: `varying vec3 vColour;\n${film}\nvoid main() { gl_FragColor = vec4(onScreen(vColour), 1.); }` })
     const mesh = new THREE.Mesh(geometry, material)
     mesh.frustumCulled = false
-    return { mesh, uniforms, dispose: () => { geometry.dispose(); material.dispose(); texture.dispose() } }
+    const data = (texture.image as { data: Float32Array }).data, rows = Array.from({ length: data.length / count / 4 }, (_, r) => new THREE.InstancedBufferAttribute(data.subarray(r * count * 4, (r + 1) * count * 4), 4))
+    let from = -1, to = -1
+    const show = () => {
+      const { x, y } = uniforms.shape.value
+      if (x === from && y === to) return
+      from = x
+      to = y
+      for (let k = 0; k < 4; k++) { geometry.setAttribute(`a${k}In`, rows[x * 4 + k]); geometry.setAttribute(`b${k}In`, rows[y * 4 + k]) }
+    }
+    show()
+    return { mesh, uniforms, show, dispose: () => { geometry.dispose(); material.dispose(); texture.dispose() } }
   }
 
   const material = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0 })
@@ -125,5 +141,5 @@ export function createBlocks(texture: THREE.Texture, count: number, lite: boolea
   mesh.customDepthMaterial = shadow
   mesh.castShadow = mesh.receiveShadow = true
   mesh.frustumCulled = false
-  return { mesh, uniforms, dispose: () => { geometry.dispose(); material.dispose(); shadow.dispose(); texture.dispose() } }
+  return { mesh, uniforms, show: () => {}, dispose: () => { geometry.dispose(); material.dispose(); shadow.dispose(); texture.dispose() } }
 }

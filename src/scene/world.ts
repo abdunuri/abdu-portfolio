@@ -11,9 +11,20 @@ const RAD = Math.PI / 180
 const { clamp, lerp, damp } = THREE.MathUtils
 const ease = (x: number) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t) }
 
-/** Phones: how many pixels to draw at most, and how far to go down when that is still too many. */
-const PIXELS = 560_000
-const SHARPNESS = [1, 0.85, 0.72, 0.6]
+/** Phones: how many pixels to draw at most, whatever size the page claims to be. */
+const PIXELS = 420_000
+/**
+ * What to give up, in order, when a phone can't keep up. `half` draws the scene on every second frame only.
+ * The page itself still scrolls and fades on every frame, which matters more to the hand than the scene does.
+ */
+const STEPS = [
+  { sharp: 1, mirrorEvery: 2, half: false },
+  { sharp: 0.88, mirrorEvery: 3, half: false },
+  { sharp: 0.88, mirrorEvery: 2, half: true },
+  { sharp: 0.7, mirrorEvery: 0, half: true },
+]
+/** Small phone chips that will not reach 60 full frames. They start on every second frame, instead of stuttering first. */
+const SMALL_CHIP = /Mali-(T|G31|G5[127])|Adreno \(TM\) ([345]|6[01])|PowerVR/i
 
 /** A soft glow around the light, in place of the desktop's glow passes. */
 function haloSprite() {
@@ -28,7 +39,7 @@ function haloSprite() {
   return s
 }
 
-export type World = { highlight: (towers: number[] | null) => void; report: () => string; dispose: () => void }
+export type World = { highlight: (towers: number[] | null) => void; report: () => string; drawn: () => number; dispose: () => void }
 
 /** Each place stands further along the lake. */
 const spotOf = (i: number) => new THREE.Vector3(Math.sin(i * 1.15) * 15, 0, -i * 34)
@@ -70,6 +81,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   const glow = lite ? haloSprite() : null
   if (glow) scene.add(glow)
 
+  const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info')
+  const chip = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
   let level = 0
   let width = 1, height = 1, tall = false, ratio = Math.min(devicePixelRatio, small ? 1.6 : 1.75), screenful = 1
   let blocks: ReturnType<typeof createBlocks> | undefined
@@ -119,7 +132,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     dirty = true
   }
   const resize = () => {
-    if (lite) ratio = clamp(Math.sqrt(PIXELS / (width * height)), 0.85, Math.min(devicePixelRatio, 1.5)) * SHARPNESS[level]
+    if (lite) ratio = Math.min(Math.sqrt(PIXELS / (width * height)), devicePixelRatio, 1.5) * STEPS[level].sharp
     renderer.setPixelRatio(ratio)
     renderer.setSize(width, height, false)
     camera.aspect = width / height
@@ -129,8 +142,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   /** Scroll position as a shot number. Whole numbers mean the section is resting on screen. */
   const step = (to: number) => {
     level = to
-    air.mirrorEvery.value = [2, 3, 0, 0][level]
-    air.waterUniforms.mirrored.value = Number(level < 2)
+    air.mirrorEvery.value = STEPS[level].mirrorEvery
+    air.waterUniforms.mirrored.value = Number(STEPS[level].mirrorEvery > 0)
     resize()
   }
 
@@ -140,7 +153,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   }
 
   /* State */
-  let calm = reduced, rested = 0, dirty = true, dead = false, start = 0, last = 0, frame = 0, frames = 0, slow = 0, at = 0, first = true, sum = 0, late = 0, count = 0, before = 0, settled = false, moved = 0
+  let calm = reduced, rested = 0, dirty = true, dead = false, start = 0, last = 0, frame = 0, frames = 0, slow = 0, at = 0, first = true, sum = 0, late = 0, count = 0, drawn = 0, work = 0, moved = 0
   const hand = { x: 0, y: 0, sx: 0, sy: 0, on: 0, seen: 0 }, pulse = { age: 99 }
   const lift = new Array<number>(8).fill(0)
   let chosen: number[] | null = null
@@ -152,6 +165,20 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   const orbOf = (i: number, out: THREE.Vector3) => out.set(...((tall && shots[i].tallOrb) || shots[i].orb)).add(spots[i])
   const blend = (into: THREE.Color, x: string, y: string, f: number) => into.set(x).lerp(c2.set(y), f)
 
+  let seen = 0
+  /** Judge a phone on stretches of moving frames, so one hiccup changes nothing, and step down until it keeps up. */
+  const judge = (stamp: number) => {
+    const gap = stamp - seen
+    seen = stamp
+    if (stamp - start < 1.5 || stamp - moved > 0.3 || gap > 0.5 || document.hidden) return
+    sum += gap
+    late += Number(gap > 0.021)
+    if (++count < 30) return
+    if (late > 9 && level < STEPS.length - 1) step(level + 1)
+    else if (late > 9 && sum / count > 0.05) { calm = true; dirty = true }
+    sum = late = count = 0
+  }
+
   const tick = (stamp: number) => {
     if (dead) return
     frame = requestAnimationFrame(tick)
@@ -160,12 +187,15 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     // Read the page once, before anything is written to it.
     const y = scrollY
     const time = calm ? 0 : stamp - start, dt = clamp(stamp - last, 0.001, 0.1)
-    last = stamp
+    if (lite) judge(stamp)
     const goal = calm ? Math.round(progress(y)) : progress(y)
     if (calm && !dirty && goal === at && frames > 1) return
     if (Math.abs(goal - at) > 0.0005 || stamp - hand.seen < 1 || pulse.age < 2.5 || stamp - start < 4) moved = stamp
     // At rest a phone draws every other frame, which keeps it cool. Any touch or scroll brings all of them back.
-    if (lite && stamp - moved > 0.6 && ++rested % 2) return
+    if (lite && (STEPS[level].half || stamp - moved > 0.6) && ++rested % 2) return
+    last = stamp
+    drawn++
+    const began = performance.now()
     dirty = false
     at = calm || first ? goal : damp(at, goal, lite ? 9 : 5.5, dt)
     if (Math.abs(goal - at) < 0.0005) at = goal
@@ -185,6 +215,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     u.fromAt.value.copy(spots[i])
     u.toAt.value.copy(spots[i + 1])
     if (rise < 1 && i === 0 && raw < 0.01) { u.shape.value.set(shots.length - 1, 0); u.fromAt.value.copy(spots[0]).y -= 6; u.toAt.value.copy(spots[0]); u.mixing.value = rise }
+
+    blocks!.show()
 
     /* Camera */
     hand.sx = damp(hand.sx, hand.x, 3, dt)
@@ -296,20 +328,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     lens?.render(renderer)
     if (++frames === 2) onReady()
 
-    if (lite) {
-      // Judge a phone on stretches of moving frames, so one hiccup changes nothing, and step down until it keeps up.
-      if (stamp - start > 1.5 && stamp - moved < 0.3 && dt < 0.5 && !settled && !document.hidden) { sum += dt; late += Number(dt > 0.021); count++ }
-      if (count === 36) {
-        const average = sum / count, slow = late > 14, last = level === SHARPNESS.length - 1
-        if (slow && !level) before = average
-        if (slow && !last) step(level + 1)
-        else if (slow && average > 0.045) { calm = true; dirty = true }
-        // Some phones hold every page at 30 frames to save power. Fewer pixels can't change that, so give them back.
-        else if (slow && average > before * 0.95) { settled = true; step(1) }
-        sum = late = count = 0
-      }
-      return
-    }
+    work = lerp(work, performance.now() - began, 0.05)
+    if (lite) return
     // When a device can't keep up, drop resolution first, then stop the movement.
     if (frames > 20 && !document.hidden) {
       slow = dt > 0.026 ? slow + 1 : Math.max(0, slow - 2)
@@ -340,15 +360,16 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   const watch = new ResizeObserver(measure)
   watch.observe(document.body)
   watch.observe(canvas)
+  if (lite && SMALL_CHIP.test(chip)) step(2)
   measure()
   // Let the browser build the shaders in the background, so the page does not freeze on arrival.
   renderer.compileAsync(scene, camera).catch(() => {}).then(() => { if (!dead) frame = requestAnimationFrame(tick) })
 
   return {
     highlight: (towers) => { chosen = towers; dirty = true },
+    drawn: () => drawn,
     report: () => {
-      const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info')
-      return `${lite ? `phone version, step ${level + 1} of ${SHARPNESS.length}` : 'desktop version'}${calm ? ', movement off' : ''}\n${canvas.width} x ${canvas.height}\n${gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)}`
+      return `${lite ? `phone version, step ${level + 1} of ${STEPS.length}` : 'desktop version'}${calm ? ', movement off' : ''}\n${canvas.width} x ${canvas.height}\nscript ${work.toFixed(1)} ms\npage ${width} x ${height}\n${chip}`
     },
     dispose: () => {
       dead = true

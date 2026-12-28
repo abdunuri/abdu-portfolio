@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import AddisTime from '@/components/AddisTime'
 import Rail from '@/components/Rail'
 import Scene from '@/components/Scene'
@@ -54,8 +55,8 @@ export default function Home() {
       <header className="bar">
         <a href="#top" className="mark">Abdulaziz Nuri</a>
         <nav aria-label="Main">
+          <Link href="/overview/" prefetch={false}>Overview</Link>
           <a href="#nujum">Projects</a>
-          <a href="#skills">Skills</a>
           <a href="#contact" className="call">Contact</a>
         </nav>
       </header>
@@ -65,7 +66,10 @@ export default function Home() {
         <section><Shot id="top" anchor>
           <h1>Abdulaziz Nuri</h1>
           <p className="lead">I study software engineering, and I build practical software for real{'\u2011'}world workflows.</p>
-          <p className="body">Nur means light. Follow it: the same blocks will build everything I have made. <span className="with-mouse">Click anywhere to send light through them.</span><span className="with-touch">Tap anywhere to send light through them.</span></p>
+          <div className="body">
+          <p>Nur means light. Follow it: the same blocks will build everything I have made. <span className="with-mouse">Click anywhere to send light through them.</span><span className="with-touch">Tap anywhere to send light through them.</span></p>
+          <p><Link className="go" href="/overview/" prefetch={false}>See it all on one page</Link></p>
+          </div>
         </Shot></section>
 
         <section><Shot id="about" anchor side="left">
@@ -132,6 +136,7 @@ export default function Home() {
             <a className="go plain" href={site.links.telegram} target="_blank" rel="noopener noreferrer">Message me on Telegram</a>
           </p>
           <ul className="links">
+            <li><Link href="/overview/" prefetch={false}>Overview</Link></li>
             <li><a href={site.links.github} target="_blank" rel="noopener noreferrer">GitHub</a></li>
             <li><a href={site.links.upwork} target="_blank" rel="noopener noreferrer">Upwork</a></li>
             <li><a href={site.links.fiverr} target="_blank" rel="noopener noreferrer">Fiverr</a></li>

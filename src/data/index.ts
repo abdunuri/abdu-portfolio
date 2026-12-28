@@ -133,3 +133,11 @@ export const certificates = [
   { name: 'HTML, CSS and JavaScript', issuer: 'Scrimba' },
   { name: 'Node.js and Express.js', issuer: 'Scrimba' },
 ]
+
+/** The short answers an employer looks for first. */
+export const facts = [
+  { name: 'Studies', value: 'Third-year software engineering student at HiLCoE, Addis Ababa. I expect to graduate in 2028.' },
+  { name: 'Grades', value: '4.0 cumulative GPA' },
+  { name: 'Clients', value: '100% Job Success and a 5-star rating on Upwork' },
+  { name: 'Open to', value: 'Internships, freelance work and junior roles, remote or in Addis Ababa' },
+]
