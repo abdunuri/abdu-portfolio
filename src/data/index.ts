@@ -14,7 +14,7 @@ export const site = {
   },
 }
 
-export type ProjectId = 'gagari' | 'techvent' | 'nujum' | 'nursad' | 'mailflow' | 'passport' | 'linkedin' | 'trade'
+export type ProjectId = 'nujum' | 'gagari' | 'techvent' | 'mailflow' | 'passport' | 'linkedin' | 'trade'
 
 export type Project = {
   id: ProjectId
@@ -23,94 +23,91 @@ export type Project = {
   status: 'Live' | 'Completed' | 'Experiment' | 'Open source'
   award?: string
   summary: string
+  /** The story. Every line here is backed by the project's own code, commits or notes. Leave out what is not. */
+  built?: string
+  hard?: string
+  learned?: string
   tech: string[]
   link?: { href: string; label: string }
-  /** Label of the button that sets the project's 3D model going. */
-  action: string
 }
 
 export const projects: Project[] = [
-  {
-    id: 'gagari',
-    title: 'Gagari',
-    status: 'Live',
-    summary:
-      'Bakery management that Zad Bakery runs on every day. Orders, stock, staff, sales and expenses go in, and the owner gets one clear report.',
-    tech: ['Next.js', 'TypeScript', 'Prisma', 'PostgreSQL', 'Better Auth', 'Tailwind CSS', 'Vitest'],
-    link: { href: 'https://gagari.app/', label: 'Visit gagari.app' },
-    action: 'Bake a batch',
-  },
-  {
-    id: 'techvent',
-    title: 'Techvent',
-    status: 'Live',
-    summary:
-      'A place to find and book tech events in Ethiopia. Events arrive through Telegram, an admin reviews them, and the community browses the result.',
-    tech: ['Next.js', 'TypeScript', 'Tailwind CSS', 'Telegram Bot API'],
-    link: { href: 'https://techvent.nursad.tech/', label: 'Visit Techvent' },
-    action: 'Start a wave',
-  },
   {
     id: 'nujum',
     title: 'Nujum',
     status: 'Live',
     award: 'Top 6 at DevFest Addis 2026',
     summary:
-      'Say what laptop you need, in English or Amharic, and get real listings from Ethiopian shops that fit your budget. Built as a team in two days, and it runs inside Telegram.',
+      'Nujum means stars. Say what laptop you need, in English or Amharic, and it finds real listings from Ethiopian shops that fit your budget. It lives inside Telegram.',
+    built:
+      'We were a team of two with two days. My part was the collecting: adverts from Telegram channels and shop websites, with phone numbers removed, details read out by Gemini and repeats merged.',
+    hard:
+      'On one shop\u2019s page the title and the price ran together, so a Core i5 at 60,000 Birr was read as 560,000. A test covered it and still passed, because a missing page was skipped quietly.',
+    learned:
+      'Run it twice against the real site. That is how the mistake showed up. The price now comes from its own element, and the AI is never allowed to write a price or a spec itself.',
     tech: ['Next.js', 'TypeScript', 'Express', 'Prisma', 'PostgreSQL', 'Gemini API', 'Telegram Bot API', 'Vitest'],
     link: { href: 'https://t.me/dev_post_elec_bot', label: 'Try it in Telegram' },
-    action: 'Find a laptop',
   },
   {
-    id: 'nursad',
-    title: 'NURSAD TECH',
+    id: 'gagari',
+    title: 'Gagari',
     status: 'Live',
-    summary: 'My software studio, and the name I ship products and client work under.',
-    tech: ['Next.js', 'TypeScript', 'Tailwind CSS'],
-    link: { href: 'https://www.nursad.tech', label: 'Visit nursad.tech' },
-    action: 'Twist the tower',
+    summary: 'Bakery management that Zad Bakery runs on every day, in English and Amharic.',
+    built:
+      'Orders, stock, staff, sales and expenses go in, and the owner gets one clear report. Owners, admins, staff and viewers each see only what their role allows.',
+    hard:
+      'A sales day gets approved and locked, but the bakery keeps selling. Orders that arrive after approval have to leave the locked day alone and start counting on the next one.',
+    learned:
+      'Check the quiet screens. One wrong field name made days with uncollected cash come back as an empty list instead of an error.',
+    tech: ['Next.js', 'TypeScript', 'Prisma', 'PostgreSQL', 'Better Auth', 'Tailwind CSS', 'Vitest'],
+    link: { href: 'https://gagari.app/', label: 'Visit gagari.app' },
+  },
+  {
+    id: 'techvent',
+    title: 'Techvent',
+    status: 'Live',
+    summary: 'A place to find and book tech events in Ethiopia.',
+    built:
+      'A Python worker collects event posts from Telegram, filters them and drops the repeats. An admin approves each one before the community sees it.',
+    tech: ['Next.js', 'TypeScript', 'Tailwind CSS', 'MongoDB', 'Python', 'Telegram Bot API'],
+    link: { href: 'https://techvent.nursad.tech/', label: 'Visit Techvent' },
   },
   {
     id: 'mailflow',
     title: 'MailFlow',
     status: 'Open source',
-    summary:
-      'A Gmail assistant that sorts the inbox by rules you set and helps you answer with templates, or with AI replies if you switch them on.',
+    summary: 'A Gmail assistant that sorts the inbox by rules you set.',
+    built: 'Rules run in order of priority, and replies come from templates, or from AI if you switch it on.',
     tech: ['Python', 'Flask', 'Gmail API', 'Gemini API', 'SQLite'],
     link: { href: 'https://github.com/abdunuri/MAILFLOW', label: 'Read the code' },
-    action: 'Sort the mail',
   },
   {
     id: 'passport',
-    title: 'Passport Booking Bot',
+    title: 'Passport booking bot',
     status: 'Completed',
-    summary:
-      'Books an Ethiopian passport appointment from a Telegram chat. It fills the forms, uploads the files and walks every step to the end.',
+    summary: 'Books an Ethiopian passport appointment from a Telegram chat. It fills the forms, uploads the files and walks every gate to the end.',
     tech: ['Python', 'Playwright', 'Telegram Bot API'],
-    action: 'Open the gates',
   },
   {
     id: 'linkedin',
-    title: 'LinkedIn Post Automation',
+    title: 'LinkedIn post automation',
     status: 'Completed',
-    summary: 'Writes, illustrates and schedules LinkedIn posts, all steered from a Telegram bot.',
-    tech: ['Python', 'Playwright', 'Telegram Bot API', 'OpenAI API'],
-    action: 'Post the week',
+    summary: 'Writes, illustrates and schedules a run of LinkedIn posts, then publishes them through a real browser.',
+    tech: ['Python', 'Playwright', 'Together AI'],
   },
   {
     id: 'trade',
-    title: 'Trade Signal Automation',
+    title: 'Trade signal automation',
     status: 'Experiment',
-    summary: 'Reads trading signals from Telegram, works out the pair, direction and time, then drives the broker page in a browser.',
-    tech: ['Python', 'Playwright', 'Telethon', 'pandas', 'APScheduler'],
-    action: 'Move the market',
+    summary: 'Reads trading signals from Telegram, works out the pair, direction and time, waits for the minute, then acts on the broker page.',
+    tech: ['Python', 'Playwright', 'Telethon'],
   },
 ]
 
-/** Skills with at least one project above behind them. Choosing one lights up those projects. */
+/** Skills with at least one project above behind them. Choosing one lights up those projects on the shelf. */
 export const provenSkills = [
   'Next.js', 'TypeScript', 'Python', 'Playwright', 'Telegram Bot API',
-  'Tailwind CSS', 'Prisma', 'PostgreSQL', 'Express', 'Gemini API', 'Flask', 'Vitest',
+  'Tailwind CSS', 'Prisma', 'PostgreSQL', 'MongoDB', 'Express', 'Gemini API', 'Flask', 'Vitest',
 ]
 
 export const otherSkills = [

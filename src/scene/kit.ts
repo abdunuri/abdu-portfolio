@@ -15,21 +15,47 @@ export const colour = {
 export type Model = {
   group: THREE.Group
   /** p runs 0 to 1 while the model plays, and is 0 at rest. Both ends look the same. */
-  update: (p: number, time: number, night: number) => void
+  update: (p: number, time: number) => void
   /** Where the light sits, in the model's own space. */
   light: (p: number, time: number, out: THREE.Vector3) => void
   seconds: number
 }
 
-const materials = new Map<string, THREE.MeshStandardMaterial>()
-export const paint = (c: string) => {
-  let m = materials.get(c)
-  if (!m) materials.set(c, (m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.82 })))
+/** Shared by every surface: how far the camera stands, and how much depth counts as one unit. */
+export const depthRange = { value: new THREE.Vector2(30, 20) }
+
+/**
+ * Surfaces are not shaded here. They write what the pen needs (colour, facing, depth, how lit they are)
+ * and ink.ts draws the lines from that. The ground only writes the shadows that fall on it.
+ */
+export function surface(c: string, ground = false) {
+  const m = new THREE.MeshLambertMaterial({ color: c })
+  m.customProgramCacheKey = () => (ground ? 'ground' : 'surface')
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.depthRange = depthRange
+    if (ground) {
+      shader.vertexShader = 'varying vec2 vGround;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xy;')
+    }
+    shader.fragmentShader =
+      'layout(location = 1) out highp vec4 gInfo;\nuniform vec2 depthRange;\n' + (ground ? 'varying vec2 vGround;\n' : '') +
+      shader.fragmentShader
+        .replace('#include <opaque_fragment>', `
+          float lit = dot(reflectedLight.directDiffuse, vec3(1.)) / max(dot(diffuseColor.rgb, vec3(1.)), .001);
+          ${ground
+            ? 'if (length(vGround * vec2(.8, 1.)) > 9.) discard;\nlit = mix(1., min(1., lit * 5.), 1. - smoothstep(5., 8.5, length(vGround * vec2(.8, 1.))));\ngl_FragColor = vec4(0., 0., 0., .25);\ngInfo = vec4(0., 0., 0., lit);'
+            : 'gl_FragColor = vec4(sqrt(diffuseColor.rgb), 1.);\ngInfo = vec4(normal.xy, (vViewPosition.z - depthRange.x) / depthRange.y, lit);'}`)
+        .replace('#include <tonemapping_fragment>', '')
+        .replace('#include <colorspace_fragment>', '')
+  }
   return m
 }
 
-/** Chalk by day, lamp-lit after dusk. */
-export const glass = new THREE.MeshStandardMaterial({ color: '#3b4a9a', roughness: 0.4, emissive: '#ffc04d', emissiveIntensity: 0 })
+const materials = new Map<string, THREE.MeshLambertMaterial>()
+export const paint = (c: string) => {
+  let m = materials.get(c)
+  if (!m) materials.set(c, (m = surface(c)))
+  return m
+}
 
 export const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t

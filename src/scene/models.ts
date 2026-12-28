@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import glyphs from './glyphs.json'
-import { box, clamp, colour, ease, glass, hump, mix, noise, paint, part, solid, type Model } from './kit'
+import { box, clamp, colour, ease, hump, mix, noise, part, solid, surface, type Model } from './kit'
 
 const TAU = Math.PI * 2
 
@@ -13,10 +13,12 @@ export function nameModel(): NameModel {
   const hop: { y: number; v: number }[] = []
   const dot = new THREE.Vector3()
   let risen = 1
+  /** Room between letters, in font units. */
+  const GAP = 34
 
   const row = (text: string, scale: number, z: number, c: string) => {
     const all = glyphs.glyphs as unknown as Record<string, { w: number; c: (string | number)[][] }>
-    const total = [...text].reduce((sum, ch) => sum + all[ch].w, 0) * scale
+    const total = [...text].reduce((sum, ch) => sum + all[ch].w + GAP, -GAP) * scale
     let x = -total / 2
     for (const ch of text) {
       const path = new THREE.ShapePath()
@@ -26,20 +28,20 @@ export function nameModel(): NameModel {
         else if (op === 'L') path.lineTo(v[0], v[1])
         else if (op === 'Q') path.quadraticCurveTo(v[0], v[1], v[2], v[3])
       }
-      const depth = 620
+      const depth = 420
       const g = new THREE.ExtrudeGeometry(path.toShapes(), { depth, bevelEnabled: true, bevelSize: 14, bevelThickness: 22, bevelSegments: 3, curveSegments: 10 })
       g.translate(-all[ch].w / 2, 0, -depth / 2)
       g.scale(scale, scale, scale)
       const mesh = solid(g, c, x + (all[ch].w * scale) / 2, 0, z)
-      if (ch === 'ı') dot.set(mesh.position.x, (glyphs.x + 330) * scale, z)
-      x += all[ch].w * scale
+      if (ch === 'ı') dot.set(mesh.position.x, (glyphs.x + 215) * scale, z)
+      x += (all[ch].w + GAP) * scale
       letters.push(mesh)
       hop.push({ y: 0, v: 0 })
       group.add(mesh)
     }
   }
-  row('Abdulaziz', 0.00125, -2.9, colour.chalk)
-  row('Nurı', 0.00175, 1.9, '#3148ee')
+  row('Abdulaziz', 0.00158, -3.7, colour.chalk)
+  row('Nurı', 0.0027, 2.3, '#3148ee')
 
   let last = 0
   return {
@@ -166,7 +168,7 @@ export function arena(): Model {
   group.add(box(0.14, 3, 0.14, colour.chalk, -2.3, 0, 1.4), box(0.14, 3, 0.14, colour.chalk, 2.3, 0, 1.4))
   const flag = new THREE.PlaneGeometry(1, 0.6, 8, 1)
   flag.translate(0.5, 0, 0)
-  const flagPaint = paint(colour.coral).clone()
+  const flagPaint = surface(colour.coral)
   flagPaint.side = THREE.DoubleSide
   const flags = [-2.3, 2.3].map((x) => { const m = solid(flag.clone(), flagPaint, x, 2.65, 1.4); group.add(m); return m })
 
@@ -175,7 +177,7 @@ export function arena(): Model {
     const r = (radii[i] + radii[i + 1]) / 2 + 0.08, n = 9 + i * 4
     for (let j = 0; j < n; j++) if (noise(i * 40 + j) > 0.16) seats.push({ a: Math.PI * (0.06 + (0.88 * j) / (n - 1)), r, y: 0.5 + i * 0.6 })
   }
-  const crowd = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.17, 0.26, 4, 12), new THREE.MeshStandardMaterial({ roughness: 0.8 }), seats.length)
+  const crowd = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.17, 0.26, 4, 12), surface('#ffffff'), seats.length)
   crowd.castShadow = true
   crowd.frustumCulled = false
   const tints = [colour.cobalt, colour.coral, colour.plum, colour.leaf].map((c) => new THREE.Color(c))
@@ -208,7 +210,7 @@ export function tower(): Model {
   const floors = Array.from({ length: 9 }, (_, i) => {
     const f = new THREE.Group(), s = 3.3 - i * 0.16
     f.position.y = i * 0.78
-    f.add(box(s, 0.24, s, i % 3 === 0 ? colour.coral : colour.chalk, 0, 0.54, 0, 0.05), box(s - 0.45, 0.54, s - 0.45, glass))
+    f.add(box(s, 0.24, s, i % 3 === 0 ? colour.coral : colour.chalk, 0, 0.54, 0, 0.05), box(s - 0.45, 0.54, s - 0.45, '#3b4a9a'))
     group.add(f)
     return f
   })
@@ -444,4 +446,15 @@ export function finder(): Model {
       out.set(Math.sin(spin) * 2.4 * (1 - down), mix(7.4, 2.05, down) + 0.04 * Math.sin(time * 2), mix(-1.6, 1.6, down))
     },
   }
+}
+
+/** A flat-topped acacia. */
+export function acacia(): THREE.Group {
+  const group = new THREE.Group()
+  const crown = new THREE.SphereGeometry(1, 24, 10, 0, TAU, 0, Math.PI / 2)
+  crown.scale(1, 0.4, 1)
+  const base = new THREE.CircleGeometry(1, 24)
+  base.rotateX(Math.PI / 2)
+  group.add(solid(crown, colour.leaf, 0, 1.6, 0), solid(base, colour.leaf, 0, 1.6, 0), solid(new THREE.CylinderGeometry(0.06, 0.12, 1.65, 8), '#8a4b38', 0, 0.82, 0))
+  return group
 }

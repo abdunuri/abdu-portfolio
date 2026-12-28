@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { otherSkills, projects, provenSkills } from '@/data'
 
 const uses = (skill: string) => projects.filter((p) => p.tech.includes(skill))
+const list = new Intl.ListFormat('en')
 
 export default function Skills() {
   const [chosen, setChosen] = useState<string | null>(null)
@@ -22,9 +23,12 @@ export default function Skills() {
         ))}
       </div>
       <p className="answer" aria-live="polite">
-        {chosen ? `${chosen} is in ${new Intl.ListFormat('en').format(uses(chosen).map((p) => p.title))}.` : 'Pick one to see where I used it.'}
+        {chosen
+          ? <>{chosen} is in {list.formatToParts(uses(chosen).map((p) => p.title)).map((part, i) =>
+              part.type === 'element' ? <a key={i} href={`#${projects.find((p) => p.title === part.value)!.id}`}>{part.value}</a> : part.value)}.</>
+          : 'Pick a skill to light up the projects that use it.'}
       </p>
-      <p className="small">I also work with {new Intl.ListFormat('en').format(otherSkills)}.</p>
+      <p className="small">I also work with {list.format(otherSkills)}.</p>
     </>
   )
 }

@@ -2,7 +2,7 @@
 
 Source of [abdunuri.me](https://www.abdunuri.me).
 
-*Nur* means light. The dot of the "i" in Nuri is a small sun that leaves the name and hops through a 3D world as you scroll, from dawn to night. Every project is a model you can set going.
+*Nur* means light. The page is ink on paper, and colour only shows where the small sun, the dot of the "i" in Nuri, is shining. Visitors carry it with the pointer, or drag it on a phone. Left alone, it visits each drawing and sets it going.
 
 ## Run it
 
@@ -21,12 +21,13 @@ Vercel builds and deploys `main`.
 | --- | --- |
 | Projects, skills, work, links | `src/data/index.ts` |
 | Page text and order | `src/app/page.tsx` |
-| Skies, camera and sun for each section | `src/scene/stations.ts` (keep the colours in `globals.css` in step) |
-| The 3D models | `src/scene/models.ts` |
-| Scrolling, light, shadows, input | `src/scene/world.ts` |
+| Framing, wash colour and trees of each drawing | `src/scene/drawings.ts` |
+| The 3D models behind the drawings | `src/scene/models.ts` |
+| Outlines, hatching, watercolour, nightfall, the sun | `src/scene/ink.ts` |
+| Where the sun goes, input, layout | `src/scene/world.ts` |
 
-To add a project: add it to `projects`, add a station with the same `id` in the same position, and register a model for it in `world.ts`.
+To add a project: add it to `projects`, place it in `page.tsx` with a `<Drawing id>`, add a view with the same `id`, and register a model for it in `world.ts`. Then save a still of it as `public/drawings/<id>.webp`.
 
-The page is plain HTML first. The 3D world loads afterwards, and visitors without WebGL or JavaScript get the same content on flat colours. With reduced motion turned on, the camera cuts between scenes instead of flying.
+The page is plain HTML first. The stills in `public/drawings` stand in until the live drawings load, and stay for visitors without WebGL or JavaScript. With reduced motion turned on, or on a computer that can't keep up, nothing moves by itself.
 
-Built with Next.js, TypeScript and Three.js. `src/scene/glyphs.json` holds letter outlines from the [Anybody](https://github.com/google/fonts/tree/main/ofl/anybody) typeface (SIL Open Font License).
+Built with Next.js, TypeScript and Three.js. Headings and the letter outlines in `src/scene/glyphs.json` are [Shantell Sans](https://github.com/google/fonts/tree/main/ofl/shantellsans), and the text is Alegreya Sans (both SIL Open Font License).

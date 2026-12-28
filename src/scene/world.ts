@@ -1,53 +1,54 @@
 import * as THREE from 'three'
-import { arena, bakery, calendar, finder, gates, mailroom, market, nameModel, stairs, tower } from './models'
-import { clamp, ease, glass, mix, noise, type Model } from './kit'
-import { stations } from './stations'
+import { shelf, views, type View } from './drawings'
+import { createInk, MAX_POOLS, MAX_SLOTS } from './ink'
+import { clamp, depthRange, ease, mix, surface, type Model } from './kit'
+import { acacia, arena, bakery, calendar, finder, gates, mailroom, market, nameModel, stairs, tower } from './models'
 
 const FOV = 26
 const RAD = Math.PI / 180
-const LIGHT_RADIUS = 0.42
-const SKILLS = stations.findIndex((s) => s.id === 'skills')
-const WORK = SKILLS + 1
+/** Size of the dot of the i, in world units. */
+const DOT = 0.3
+/** Extra canvas above and below the screen, so fast scrolling does not outrun the drawing. */
+const PAD = 110
 
-export type World = { play: (id: string) => void; highlight: (ids: string[] | null) => void; dispose: () => void }
+export type World = { highlight: (ids: string[] | null) => void; dispose: () => void }
 
-function haloTexture() {
-  const c = document.createElement('canvas')
-  c.width = c.height = 128
-  const x = c.getContext('2d')!
-  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64)
-  g.addColorStop(0, 'rgba(255,226,150,.85)')
-  g.addColorStop(0.3, 'rgba(255,206,110,.32)')
-  g.addColorStop(1, 'rgba(255,190,90,0)')
-  x.fillStyle = g
-  x.fillRect(0, 0, 128, 128)
-  return new THREE.CanvasTexture(c)
+type Slot = {
+  id: string
+  el: HTMLElement
+  view: View
+  /** Page pixels. */
+  x: number; y: number; w: number; h: number
+  camera: THREE.PerspectiveCamera
+  /** 0 to 1: how much the light is with this drawing. */
+  near: number
+  inside: boolean
+  startedAt: number
 }
 
-export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], calm: boolean, onReady: () => void): World {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-  renderer.toneMapping = THREE.NoToneMapping
+/**
+ * Draws the page's 3D models as pen and ink, in the places the page keeps for them, and carries the sun.
+ * The sun goes with the pointer. Left alone, it visits the drawing on screen and sets it going.
+ */
+export function createWorld(canvas: HTMLCanvasElement, handle: HTMLElement, reduced: boolean, onReady: () => void): World {
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false, powerPreference: 'high-performance' })
+  renderer.autoClear = false
+  renderer.setClearColor(0, 0)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
+  const ink = createInk()
+  /** Nothing moves by itself: the page is only redrawn when the visitor does something. */
+  let calm = reduced
 
   const scene = new THREE.Scene()
-  const sky = new THREE.Color(stations[0].sky)
-  scene.background = sky
-  const fog = new THREE.Fog(sky, 10, 60)
-  scene.fog = fog
-  const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 600)
-
-  const sun = new THREE.DirectionalLight('#fff', 2.6)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
-  sun.shadow.bias = -0.0006
-  sun.shadow.normalBias = 0.03
-  sun.shadow.radius = 3
-  const fill = new THREE.HemisphereLight('#fff', '#fff', 1.9)
-  scene.add(sun, sun.target, fill)
-
-  // No visible ground: only the shadows that fall on it.
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.ShadowMaterial({ opacity: 0.5, fog: true }))
+  // Lit surfaces read exactly 1 at this strength.
+  const day = new THREE.DirectionalLight('#fff', Math.PI)
+  day.castShadow = true
+  day.shadow.mapSize.set(1024, 1024)
+  day.shadow.bias = -0.0008
+  day.shadow.normalBias = 0.04
+  scene.add(day, day.target)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), surface('#ffffff', true))
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   scene.add(ground)
@@ -57,340 +58,290 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     top: name, about: stairs(), gagari: bakery(), techvent: arena(), nujum: finder(), nursad: tower(),
     mailflow: mailroom(), passport: gates(), linkedin: calendar(), trade: market(),
   }
-  for (const s of stations) if (models[s.id]) {
-    models[s.id].group.position.set(...s.at)
-    scene.add(models[s.id].group)
-  }
+  for (const id in models) scene.add(models[id].group)
+  const trees = Array.from({ length: 4 }, () => { const t = acacia(); scene.add(t); return t })
+  const modelOf = (slot: Slot) => models[slot.id === 'contact' ? 'top' : slot.id] as Model | undefined
 
-  // Flat-topped acacias, kept clear of the models.
-  const spots: THREE.Vector3[] = []
-  for (let i = 0; i < 420 && spots.length < 70; i++) {
-    const p = new THREE.Vector3(-26 + noise(i) * 116, 0, -70 + noise(i + 500) * 74)
-    const clear = stations.every((s) => !models[s.id] || Math.hypot(p.x - s.at[0], p.z - s.at[2]) > (s.id === 'top' ? 13 : 7.4))
-    if (clear && spots.every((q) => q.distanceTo(p) > 3.4)) spots.push(p)
-  }
-  const treeSize = spots.map((_, i) => ({ h: 1.3 + noise(i + 90) * 1.3, r: 0.9 + noise(i + 190) * 0.9 }))
-  const crownShape = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)
-  crownShape.scale(1, 0.42, 1)
-  const crowns = new THREE.InstancedMesh(crownShape, new THREE.MeshStandardMaterial({ color: '#1f9068', roughness: 0.9, side: THREE.DoubleSide }), spots.length)
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.12, 1, 8).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#8a4b38', roughness: 0.9 }), spots.length)
-  const still = new THREE.Quaternion(), spot = new THREE.Vector3(), size3 = new THREE.Vector3(), matrix = new THREE.Matrix4()
-  const growTrees = (grown: (i: number) => number) => {
-    spots.forEach((p, i) => {
-      const k = Math.max(0.0001, grown(i)), { h, r } = treeSize[i]
-      crowns.setMatrixAt(i, matrix.compose(spot.set(p.x, h * k, p.z), still, size3.setScalar(r * k)))
-      trunks.setMatrixAt(i, matrix.compose(p, still, size3.set(k, (h + 0.05) * k, k)))
-    })
-    crowns.instanceMatrix.needsUpdate = trunks.instanceMatrix.needsUpdate = true
-  }
-  crowns.frustumCulled = trunks.frustumCulled = false
-  for (const m of [crowns, trunks]) { m.castShadow = m.receiveShadow = true; scene.add(m) }
-
-  // The dot of the i.
-  const light = new THREE.Mesh(new THREE.SphereGeometry(LIGHT_RADIUS, 32, 20), new THREE.MeshBasicMaterial({ color: '#ffd34d', fog: false }))
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture(), transparent: true, depthWrite: false, fog: false }))
-  const lamp = new THREE.PointLight('#ffc45e', 0, 60, 1.5)
-  scene.add(light, halo, lamp)
-
-  const starCount = 170
-  const starAt = new Float32Array(starCount * 3)
-  // Drawn first, so everything else covers them. The night has no horizon.
-  const starPaint = new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, fog: false, depthTest: false, depthWrite: false })
-  const starGeometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(starAt, 3))
-  const stars = new THREE.Points(starGeometry, starPaint)
-  stars.renderOrder = -1
-  stars.frustumCulled = false
-  scene.add(stars)
+  const slots: Slot[] = [...document.querySelectorAll<HTMLElement>('[data-drawing]')].filter((el) => views[el.dataset.drawing!]).map((el) => ({
+    id: el.dataset.drawing!, el, view: views[el.dataset.drawing!], x: 0, y: 0, w: 1, h: 1, camera: new THREE.PerspectiveCamera(FOV, 1, 1, 200), near: 0, inside: false, startedAt: -1e9,
+  }))
+  const nightfall = document.querySelector<HTMLElement>('.dusk')
 
   /* Layout */
-  let width = 1, height = 1, spans: [number, number][] = [], ratio = Math.min(devicePixelRatio, 1.75)
+  let width = 0, height = 0, screen = 1, ratio = Math.min(devicePixelRatio, 1.75), dirty = true
   const measure = () => {
-    width = innerWidth
-    height = canvas.clientHeight || innerHeight
-    renderer.setPixelRatio(ratio)
-    renderer.setSize(width, height, false)
-    camera.aspect = width / height
-    spans = sections.map((el) => {
-      const top = el.getBoundingClientRect().top + scrollY
-      return [top, Math.max(top, top + el.offsetHeight - innerHeight)]
-    })
-    frameScenes()
-    clearTheText()
+    const w = document.documentElement.clientWidth, h = handle.parentElement!.querySelector<HTMLElement>('.ruler')!.offsetHeight
+    if (w !== width || h + PAD * 2 !== height) {
+      width = w
+      screen = h
+      height = h + PAD * 2
+      resize()
+    }
+    for (const s of slots) {
+      const r = s.el.getBoundingClientRect()
+      Object.assign(s, { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height })
+    }
+    if (nightfall) {
+      const r = nightfall.getBoundingClientRect()
+      ink.page.dusk.value.set(r.top + scrollY, r.bottom + scrollY)
+    }
     dirty = true
   }
-  /** Scroll position as a station number. Whole numbers mean the section is resting on screen. */
-  const progress = () => {
-    const y = scrollY
-    for (let i = 0; i < spans.length; i++) {
-      if (y <= spans[i][1]) return i === 0 || y >= spans[i][0] ? i : i - 1 + (y - spans[i - 1][1]) / (spans[i][0] - spans[i - 1][1])
+  const resize = () => {
+    renderer.setPixelRatio(ratio)
+    renderer.setSize(width, height, false)
+    canvas.style.width = `${width}px`
+    canvas.style.height = `${height}px`
+    ink.resize(width, height, ratio)
+  }
+
+  /* The sun, in page pixels */
+  const sun = { x: innerWidth / 2, y: scrollY - 60, size: 16 }
+  const pointer = { x: 0, y: 0, movedAt: -1e9, held: false, tapUntil: -1e9 }
+  let scrolledAt = -1e9, chosen: string[] | null = null, top = 0, last = 0, start = 0, frame = 0, frames = 0, slow = 0, dead = false
+  const v = new THREE.Vector3(), aim = new THREE.Vector3(), ndc = new THREE.Vector2(), ray = new THREE.Raycaster()
+
+  const progress = (slot: Slot, time: number) => {
+    const model = modelOf(slot)
+    if (!model || calm) return 0
+    const p = (time - slot.startedAt) / model.seconds
+    return p > 0 && p < 1 ? p : 0
+  }
+  /** World point to page pixels. */
+  const onPage = (slot: Slot, point: THREE.Vector3) => {
+    point.project(slot.camera)
+    return { x: slot.x + ((point.x + 1) / 2) * slot.w, y: slot.y + ((1 - point.y) / 2) * slot.h }
+  }
+  /** One long shelf, or two short ones where the page is narrow. */
+  const stacked = (slot: Slot) => slot.w / slot.h < 3
+  const shelfAt = (slot: Slot, k: number, out: THREE.Vector3) => {
+    if (!stacked(slot)) return out.set((k - (shelf.length - 1) / 2) * 2.95, 0, 0)
+    return k < 4 ? out.set((k - 1.5) * 2.95, 0, -2.6) : out.set((k - 5) * 3.3, 0, 2.2)
+  }
+
+  const place = (slot: Slot) => {
+    const { camera } = slot
+    const view = slot.id === 'shelf' && stacked(slot) ? { ...slot.view, width: 12.4, height: 7, pitch: 38, look: 0.6 } : slot.view
+    const t = 2 * Math.tan((FOV * RAD) / 2), aspect = slot.w / slot.h
+    const far = Math.max(view.height / t, view.width / (t * aspect))
+    // Leaning the camera towards the light gives the drawing its depth.
+    const lean = calm ? 0 : slot.near * clamp((sun.x - slot.x) / slot.w - 0.5, -0.5, 0.5)
+    const yaw = (view.yaw + lean * 16) * RAD, pitch = view.pitch * RAD
+    aim.set(0, view.look, 0)
+    camera.aspect = aspect
+    camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(far).add(aim)
+    camera.lookAt(aim)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    return { far, yaw, view, half: (far * t * aspect) / 2 }
+  }
+
+  const draw = (slot: Slot, time: number) => {
+    const { far, yaw, view, half } = place(slot)
+    for (const id in models) models[id].group.visible = false
+    const onShelf = slot.id === 'shelf'
+    for (const id of onShelf ? shelf : [slot.id === 'contact' ? 'top' : slot.id]) {
+      const { group, update } = models[id]
+      group.visible = true
+      if (onShelf) { shelfAt(slot, shelf.indexOf(id), group.position); group.scale.setScalar(0.27); group.rotation.y = -0.4 }
+      else { group.position.set(0, 0, 0); group.scale.setScalar(1); group.rotation.y = 0 }
+      const p = onShelf && chosen?.includes(id) && !calm ? clamp((time - slot.startedAt) / models[id].seconds) % 1 : onShelf ? 0 : progress(slot, time)
+      update(p, calm ? 0 : time)
     }
-    return spans.length - 1
-  }
-
-  const wide = () => width / height > 1
-  /** How far back the camera stands in each section, and how high the scene sits, so it fits beside or above the words. */
-  let views: { far: number; rise: number; scrolls: boolean }[] = []
-  const frameScenes = () => {
-    views = stations.map((s, i) => {
-      const panel = sections[i].querySelector<HTMLElement>('.panel')!
-      const words = panel.querySelector('.copy, .intro')!.getBoundingClientRect()
-      const top = panel.getBoundingClientRect().top
-      const scrolls = panel.offsetHeight > innerHeight + 2
-      panel.style.position = scrolls ? 'relative' : ''
-      const t = 2 * Math.tan((FOV * RAD) / 2)
-      let roomX = wide() && s.side ? 0.52 : 0.94, roomY = 0.86, rise = s.rise
-      if (!wide()) {
-        const above = [56, words.top - top - 12], below = [words.bottom - top + 12, Math.max(innerHeight, panel.offsetHeight) - 12]
-        const [from, to] = s.id === 'contact' ? below : above
-        roomX = 0.94
-        roomY = Math.max(0.16, (to - from) / height)
-        rise = (from + to) / 2 / height - 0.5
-      }
-      return { far: Math.max(s.height / (t * roomY), s.width / (t * (width / height) * roomX)), rise, scrolls: scrolls && !wide() }
+    trees.forEach((t, i) => {
+      const at = view.trees[i]
+      // Only trees that fit: none are cut off by the edge of the drawing.
+      t.visible = !!at && Math.abs(at[0]) + at[2] < half * 0.98
+      if (t.visible) { t.position.set(at[0], 0, at[1]); t.scale.setScalar(at[2]) }
     })
-  }
-  const pose = (cam: THREE.PerspectiveCamera, at: THREE.Vector3, yaw: number, pitch: number, far: number, side: number, rise: number) => {
-    cam.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(far).add(at)
-    cam.lookAt(at)
-    cam.setViewOffset(width, height, wide() ? -side * width : 0, -rise * height, width, height)
-  }
-
-  /** Per section: which trees and models would sit behind the words, or in front of the model. Those shrink away. */
-  let trees: number[][] = [], shown: Record<string, number>[] = []
-  const clearTheText = () => {
-    const cam = new THREE.PerspectiveCamera(FOV, width / height, 1, 600), at = new THREE.Vector3(), v = new THREE.Vector3()
-    trees = []
-    shown = []
-    stations.forEach((s, i) => {
-      const { far, rise } = views[i]
-      at.set(s.at[0], s.look, s.at[2])
-      pose(cam, at, s.yaw * RAD, s.pitch * RAD, far, s.side, rise)
-      cam.updateMatrixWorld()
-      const words = sections[i].querySelector('.copy, .intro')!.getBoundingClientRect()
-      const panel = sections[i].querySelector('.panel')!.getBoundingClientRect()
-      const boxes = [
-        { l: words.left - 44, r: words.right + 44, t: words.top - panel.top - 24, b: words.bottom - panel.top + 24 },
-        ...[...document.querySelectorAll('.bar > *')].map((el) => {
-          const r = el.getBoundingClientRect()
-          return { l: r.left - 8, r: r.right + 8, t: 0, b: 60 }
-        }),
-      ]
-      const hits = (x: number, y: number, z: number, radius: number) => {
-        v.set(x, y, z).project(cam)
-        const px = ((v.x + 1) / 2) * width, py = ((1 - v.y) / 2) * height
-        const pr = (radius / (2 * Math.tan((FOV * RAD) / 2) * cam.position.distanceTo(v.set(x, y, z)))) * height
-        return boxes.some((q) => px + pr > q.l && px - pr < q.r && py + pr > q.t && py - pr < q.b)
-      }
-      const throwFar = 1 / Math.tan(s.sunHeight * RAD), sx = -Math.sin(s.sunYaw * RAD) * throwFar, sz = -Math.cos(s.sunYaw * RAD) * throwFar
-      trees.push(spots.map((p, k) => {
-        const { h, r } = treeSize[k]
-        const near = cam.position.distanceTo(v.set(p.x, h, p.z)) < far - (s.width > 30 ? 60 : 3)
-        return near || hits(p.x, h, p.z, r) || hits(p.x, 0, p.z, 0.2) || hits(p.x + sx * h, 0, p.z + sz * h, r) ? 0 : 1
-      }))
-      const vis: Record<string, number> = {}
-      for (const o of stations) if (models[o.id]) {
-        const own = o.id === s.id || (s.id === 'contact' && o.id === 'top')
-        const covers = hits(o.at[0], 1.6, o.at[2], o.width * (s.width < 30 ? 0.5 : 0.25)) || (s.width < 30 && hits(o.at[0] + sx * 3, 0, o.at[2] + sz * 3, 3))
-        vis[o.id] = own || !covers ? 1 : 0
-      }
-      shown.push(vis)
-      // Scatter the stars across the last view, clear of the words.
-      if (s.id === 'contact') for (let k = 0; k < starCount; k++) {
-        const x = noise(k) * 1.3 - 0.15, y = noise(k + 700) * 1.2 - 0.1
-        const covered = boxes.some((q) => x * width > q.l && x * width < q.r && y * height > q.t && y * height < q.b)
-        v.set(x * 2 - 1, 1 - y * 2, 0.5).unproject(cam).sub(cam.position).normalize().multiplyScalar(covered ? 0 : 300)
-        starAt.set([v.x + cam.position.x, v.y + cam.position.y, v.z + cam.position.z], k * 3)
-        starGeometry.attributes.position.needsUpdate = true
-      }
-    })
-  }
-
-  /* State */
-  let t = 0, dirty = true, frame = 0, start = 0, lastTime = 0, slow = 0, frames = 0, chosen: string[] | null = null, dead = false
-  const chosenSize: Record<string, number> = {}
-  const plays = new Map<string, number>()
-  const pointer = { x: 0, y: 0, sx: 0, sy: 0, px: -1, py: -1, moved: false }
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), target = new THREE.Vector3(), c1 = new THREE.Color(), c2 = new THREE.Color()
-  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2()
-
-  /** On tall screens a section longer than the screen carries its scene up with it. */
-  const scrolled = (i: number) => (views[i].scrolls ? clamp(scrollY - spans[i][0], 0, spans[i][1] - spans[i][0]) / height : 0)
-  const words = sections.map((el) => el.querySelector<HTMLElement>('.copy, .intro')!)
-  const lightAt = (i: number, time: number, out: THREE.Vector3) => {
-    const id = stations[i].id
-    if (id === 'skills') return out.set(48, 9 + 0.2 * Math.sin(time), -29)
-    if (id === 'work') return out.set(56.5, 5.6 + 0.2 * Math.sin(time), -22)
-    const model = models[id === 'contact' ? 'top' : id]
-    model.light(playing(id === 'contact' ? 'top' : id, time), calm ? 0 : time, out)
-    return out.add(model.group.position)
-  }
-  const playing = (id: string, time: number) => {
-    const from = plays.get(id)
-    if (from === undefined) return 0
-    const p = (time - from) / models[id].seconds
-    if (p >= 1) { plays.delete(id); return 0 }
-    return Math.max(p, 0.0001)
-  }
-  const pick = (id: string) => {
-    if (!models[id]) return null
-    ndc.set((pointer.px / width) * 2 - 1, 1 - (pointer.py / height) * 2)
-    ray.setFromCamera(ndc, camera)
-    return ray.intersectObject(models[id].group, true)[0]?.object ?? null
-  }
-  const current = () => { const id = stations[Math.round(t)].id; return id === 'contact' ? 'top' : id }
-
-  const tick = (now: number) => {
-    if (dead) return
-    frame = requestAnimationFrame(tick)
-    now /= 1000
-    if (!start) start = now
-    const time = now - start, dt = clamp(now - lastTime, 0.001, 0.1)
-    lastTime = now
-
-    const goal = calm ? Math.round(progress()) : progress()
-    const before = t
-    t = calm ? goal : t + (goal - t) * (1 - Math.exp(-dt * 7))
-    if (Math.abs(goal - t) < 0.0004) t = goal
-    pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 5))
-    pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 5))
-    if (calm && !dirty && t === before && !plays.size) return
-    dirty = false
-
-    const i = Math.min(stations.length - 2, Math.floor(t)), raw = t - i, f = ease(raw)
-    const s0 = stations[i], s1 = stations[i + 1]
-    const m = (k: 'yaw' | 'pitch' | 'side' | 'look' | 'sunPower' | 'fill' | 'sunYaw' | 'sunHeight' | 'night' | 'width') => mix(s0[k], s1[k], f)
-    const night = m('night')
-
-    name.rise(calm ? 1 : clamp(time / 2.2))
-    for (const id in models) {
-      const model = models[id]
-      model.update(playing(id, time), calm ? 0 : time, night)
-      const on = !chosen || chosen.includes(id) || id === 'top' || id === 'about'
-      chosenSize[id] = mix(chosenSize[id] ?? 1, on ? 1 : 0.42, calm ? 1 : 1 - Math.exp(-dt * 7))
-      const size = chosenSize[id] * mix(shown[i][id], shown[i + 1][id], f)
-      model.group.visible = size > 0.002
-      model.group.scale.setScalar(Math.max(0.001, size))
-    }
-    growTrees((k) => mix(trees[i][k], trees[i + 1][k], f))
-
-    // Words leave before the camera does, and arrive after it.
-    words.forEach((el, k) => {
-      const o = String(Math.round(100 * (1 - ease((Math.abs(t - k) - 0.1) / 0.3))) / 100)
-      if (el.style.opacity !== o) el.style.opacity = o
-    })
-
-    /* Camera */
-    target.set(mix(s0.at[0], s1.at[0], f), m('look'), mix(s0.at[2], s1.at[2], f))
-    const yaw = (m('yaw') + pointer.sx * 5) * RAD, pitch = (m('pitch') - pointer.sy * 2.5) * RAD
-    const far = mix(views[i].far, views[i + 1].far, f) * (1 + 0.25 * Math.sin(Math.PI * f))
-    pose(camera, target, yaw, pitch, far, m('side'), mix(views[i].rise - scrolled(i), views[i + 1].rise - scrolled(i + 1), f))
-    fog.near = far + mix(s0.fog[0], s1.fog[0], f)
-    fog.far = far + mix(s0.fog[1], s1.fog[1], f)
-    
-    /* Time of day */
-    sky.copy(c1.set(s0.sky)).lerp(c2.set(s1.sky), f)
-    fog.color.copy(sky)
-    fill.color.copy(sky).lerp(c1.set('#ffffff'), 0.6)
-    fill.groundColor.copy(sky)
-    fill.intensity = m('fill')
-    sun.color.set(s0.sun).lerp(c2.set(s1.sun), f)
-    sun.intensity = m('sunPower')
-    const sy = (m('sunYaw') + pointer.sx * 26) * RAD, sh = clamp(m('sunHeight') + pointer.sy * 9, 9, 80) * RAD
-    sun.target.position.copy(target).setY(0)
-    sun.position.set(Math.sin(sy) * Math.cos(sh), Math.sin(sh), Math.cos(sy) * Math.cos(sh)).multiplyScalar(80).add(sun.target.position)
-    const reach = Math.max(13, m('width') * 0.85)
-    const cam = sun.shadow.camera
+    // Shadows fall away from wherever the sun really is on the page.
+    const dx = clamp((sun.x - slot.x - slot.w / 2) / (slot.w / 2), -1.5, 1.5), dy = clamp((sun.y - slot.y - slot.h / 2) / (slot.h / 2), -1, 1)
+    const across = dx * 1.15 + 0.3, up = 1.05 - dy * 0.35, toward = 0.62
+    day.position.set(Math.cos(yaw) * across + Math.sin(yaw) * toward, up, -Math.sin(yaw) * across + Math.cos(yaw) * toward).normalize().multiplyScalar(40)
+    const reach = Math.max(view.width, view.height) * 0.72, cam = day.shadow.camera
     cam.left = cam.bottom = -reach
     cam.right = cam.top = reach
     cam.near = 1
-    cam.far = 190
+    cam.far = 80
     cam.updateProjectionMatrix()
-    const cast = ground.material as THREE.ShadowMaterial
-    cast.color.set(s0.shade).lerp(c2.set(s1.shade), f)
-    glass.emissiveIntensity = night * 1.5
-    stars.visible = t > WORK
-    starPaint.color.copy(sky).lerp(c1.set('#fff3d6'), t > WORK ? f : 0)
+    depthRange.value.set(far, view.width)
 
-    /* The light hops from one section to the next */
-    lightAt(i, time, a)
-    lightAt(i + 1, time, b)
-    light.position.lerpVectors(a, b, f)
-    light.position.y += Math.sin(Math.PI * f) * 5
-    const grow = mix(1, 2.6, i === SKILLS - 1 ? f : i === SKILLS ? 1 : i === WORK ? 1 - f : 0) * (i === 0 ? mix(1.12, 1, f) : i === WORK ? mix(1, 1.12, f) : 1)
-    light.scale.setScalar(grow)
-    halo.position.copy(light.position)
-    halo.scale.setScalar(grow * mix(3, 7, night))
-    halo.material.opacity = mix(0.75, 1, night)
-    lamp.position.copy(light.position)
-    lamp.position.z += 0.9
-    lamp.intensity = night * mix(60, 170, i >= WORK ? f : 0)
+    const { drawing } = ink
+    drawing.viewport.set(slot.x * ratio, (height - (slot.y - top) - slot.h) * ratio, slot.w * ratio, slot.h * ratio)
+    drawing.scissor.copy(drawing.viewport)
+    renderer.setRenderTarget(drawing)
+    renderer.render(scene, slot.camera)
+  }
 
-    document.documentElement.classList.toggle('is-reading', Math.max(scrolled(i) * (1 - raw), scrolled(i + 1) * raw) * height > 40)
-    document.documentElement.classList.toggle('is-night', t > SKILLS + 0.5)
+  const overlap = (s: Slot) => Math.min(s.y + s.h, scrollY + screen) - Math.max(s.y, scrollY)
 
-    /* Hover */
-    if (pointer.moved && raw < 0.02 || pointer.moved && raw > 0.98) {
-      pointer.moved = false
-      const hit = pick(current())
-      document.documentElement.classList.toggle('can-play', !!hit)
-      if (hit && current() === 'top') name.kick(hit)
+  /** The drawing the sun visits when nobody is carrying it. Neighbours in a row take turns. */
+  const visit = (time: number) => {
+    const seen = slots.filter((s) => overlap(s) > Math.min(s.h, screen) * 0.4)
+    if (!seen.length) return null
+    const off = (s: Slot) => Math.abs(s.y + s.h / 2 - scrollY - screen / 2)
+    const best = Math.min(...seen.map(off))
+    const row = seen.filter((s) => off(s) < best + 30)
+    return row[calm ? 0 : Math.floor(time / 5.5) % row.length]
+  }
+
+  const tick = (stamp: number) => {
+    if (dead) return
+    frame = requestAnimationFrame(tick)
+    stamp /= 1000
+    if (!start) start = stamp
+    const time = stamp - start, dt = clamp(stamp - last, 0.001, 0.1)
+    last = stamp
+    if (calm && !dirty) return
+    dirty = false
+
+    name.rise(calm ? 1 : clamp(time / 2))
+    const pageTop = Math.round(scrollY) - PAD, shift = pageTop - top
+    top = pageTop
+
+    /* Where the sun wants to be */
+    let x: number, y: number, size = 15, quick = 9
+    const carried = pointer.held || stamp < pointer.tapUntil || (stamp - pointer.movedAt < 2.6 && pointer.movedAt > scrolledAt - 0.15)
+    const host = carried ? null : visit(time)
+    if (carried) {
+      x = pointer.x
+      y = pointer.y + scrollY
+    } else if (host) {
+      place(host)
+      const model = modelOf(host)
+      if (model) {
+        model.light(progress(host, time), calm ? 0 : time, v)
+        size = Math.max(9, (DOT / (2 * Math.tan((FOV * RAD) / 2) * v.distanceTo(host.camera.position))) * host.h)
+      } else {
+        const k = chosen ? Math.max(0, shelf.indexOf(chosen[0])) : Math.floor(time / 2.2) % shelf.length
+        shelfAt(host, calm && !chosen ? 0 : k, v).y = 2
+      }
+      ;({ x, y } = onPage(host, v))
+      quick = host.inside ? 9 : 3.4
+    } else {
+      x = width - 26
+      y = scrollY + screen * 0.5
+      quick = 3
+    }
+    if (calm) { sun.x = x; sun.y = y; sun.size = size }
+    else {
+      // Never leave the visitor in the dark: a jump down the page brings the sun along.
+      sun.y = clamp(sun.y, scrollY - 160, scrollY + screen + 160)
+      const k = 1 - Math.exp(-dt * quick)
+      sun.x += (x - sun.x) * k
+      sun.y += (y - sun.y) * k
+      sun.size += (size - sun.size) * (1 - Math.exp(-dt * 5))
     }
 
-    renderer.render(scene, camera)
+    /* Drawings on screen */
+    ink.drawing.viewport.set(0, 0, width * ratio, height * ratio)
+    ink.drawing.scissor.copy(ink.drawing.viewport)
+    renderer.setRenderTarget(ink.drawing)
+    renderer.clear()
+    const pools = ink.pools
+    pools.forEach((p) => p.set(0, 0, 0))
+    let used = 0, pool = 80
+    for (const s of slots) {
+      const inside = sun.x > s.x && sun.x < s.x + s.w && sun.y > s.y && sun.y < s.y + s.h
+      const visible = s.y < top + height && s.y + s.h > top
+      if (inside && !s.inside && s.id !== 'shelf' && time > 2.4 && time - s.startedAt > (modelOf(s)?.seconds ?? 0) + 1) s.startedAt = time + (carried ? 0 : 0.35)
+      s.inside = inside
+      s.near = calm ? Number(inside) : s.near + (Number(inside) - s.near) * (1 - Math.exp(-dt * 4))
+      if (!visible || used === MAX_SLOTS) continue
+      draw(s, time)
+      ink.page.slots.value[used].set(s.x, s.y - top, s.w, s.h)
+      ink.page.washes.value[used].setStyle(s.view.wash, THREE.LinearSRGBColorSpace)
+      used++
+      const room = s.id === 'shelf' ? s.h * 0.55 : clamp(Math.min(s.w, s.h) * 0.62, 130, 460)
+      pool = Math.max(pool, mix(80, room, ease(s.near)))
+      if (s.id === 'shelf' && chosen) {
+        chosen.forEach((id, i) => {
+          const k = shelf.indexOf(id)
+          if (k < 0 || i + 1 >= MAX_POOLS) return
+          shelfAt(s, k, v).y = 0.8
+          const at = onPage(s, v)
+          pools[i + 1].set(at.x, at.y - top, (s.w / (stacked(s) ? 12.4 : s.view.width)) * 2.3)
+        })
+      }
+    }
+    for (let i = used; i < MAX_SLOTS; i++) ink.page.slots.value[i].set(0, 0, 0, 0)
+    pools[0].set(sun.x, sun.y - top, pool)
+
+    /* Letters jump when the light brushes past them */
+    if (carried && !calm && slots[0]?.inside && time > 2.4) {
+      const s = slots[0]
+      place(s)
+      models.top.group.visible = true
+      ray.setFromCamera(ndc.set(((sun.x - s.x) / s.w) * 2 - 1, 1 - ((sun.y - s.y) / s.h) * 2), s.camera)
+      const hit = ray.intersectObject(name.group, true)[0]
+      if (hit) name.kick(hit.object)
+    }
+
+    ink.page.top.value = top
+    ink.page.sun.value.set(sun.x, sun.y - top)
+    ink.page.sunSize.value = sun.size
+    ink.page.boil.value = calm ? 0 : Math.floor(time * 4) % 64
+    ink.render(renderer, shift, dt, calm)
+    canvas.style.transform = `translateY(${top}px)`
+    handle.style.transform = `translate(${sun.x}px, ${sun.y}px)`
     if (++frames === 2) onReady()
 
-    // Drop resolution when a device can't keep up.
+    // When a device can't keep up, drop resolution first, then stop the movement.
     if (frames > 20 && !document.hidden) {
       slow = dt > 0.03 ? slow + 1 : Math.max(0, slow - 1)
-      if (slow > 40 && ratio > 0.8) { ratio = Math.max(0.8, ratio * 0.75); slow = 0; measure() }
+      if (slow > 40 && ratio > 0.9) { ratio = Math.max(0.9, ratio * 0.8); slow = 0; resize() }
+      else if (slow > 40 && dt > 0.07) { calm = true; dirty = true }
     }
   }
 
   /* Input */
+  const now = () => performance.now() / 1000
+  const put = (e: PointerEvent | MouseEvent) => { pointer.x = e.clientX; pointer.y = e.clientY; dirty = true }
   const move = (e: PointerEvent) => {
-    if (e.pointerType === 'touch') return
-    pointer.px = e.clientX
-    pointer.py = e.clientY
-    pointer.moved = true
-    if (calm) return
-    pointer.x = (e.clientX / width) * 2 - 1
-    pointer.y = (e.clientY / height) * 2 - 1
+    if (e.pointerType === 'touch' && !pointer.held) return
+    put(e)
+    pointer.movedAt = now()
   }
-  const click = (e: MouseEvent) => {
-    if ((e.target as Element).closest('a, button')) return
-    pointer.px = e.clientX
-    pointer.py = e.clientY
-    const id = current()
-    if (pick(id)) play(id)
+  // A tap calls the light over. Scrolling with a finger does not.
+  const tap = (e: MouseEvent) => {
+    if ((e as PointerEvent).pointerType !== 'touch' || (e.target as Element).closest('a, button')) return
+    put(e)
+    pointer.tapUntil = now() + 3
   }
-  const play = (id: string) => {
-    if (!models[id]) return
-    const time = performance.now() / 1000 - start
-    if (playing(id, time) === 0) plays.set(id, time)
-    dirty = true
-  }
-  const wake = () => { dirty = true }
+  const grab = (e: PointerEvent) => { pointer.held = true; handle.setPointerCapture(e.pointerId); put(e) }
+  const drop = () => { if (pointer.held) { pointer.held = false; pointer.tapUntil = now() + 1.5 } }
+  const scrolled = () => { scrolledAt = now(); dirty = true }
   addEventListener('pointermove', move, { passive: true })
-  addEventListener('click', click)
-  addEventListener('scroll', wake, { passive: true })
-  const resize = new ResizeObserver(measure)
-  resize.observe(document.body)
-  resize.observe(canvas)
+  addEventListener('click', tap)
+  addEventListener('scroll', scrolled, { passive: true })
+  handle.addEventListener('pointerdown', grab)
+  handle.addEventListener('pointerup', drop)
+  handle.addEventListener('pointercancel', drop)
+  const watch = new ResizeObserver(measure)
+  watch.observe(document.body)
+  for (const s of slots) watch.observe(s.el)
   measure()
-  t = calm ? Math.round(progress()) : progress()
+  top = Math.round(scrollY) - PAD
   frame = requestAnimationFrame(tick)
 
   return {
-    play,
-    highlight: (ids) => { chosen = ids; ids?.forEach(play); dirty = true },
+    highlight: (ids) => {
+      chosen = ids
+      const s = slots.find((o) => o.id === 'shelf')
+      if (s && start) s.startedAt = now() - start
+      dirty = true
+    },
     dispose: () => {
       dead = true
-      words.forEach((el) => { el.style.opacity = '' })
       cancelAnimationFrame(frame)
-      resize.disconnect()
+      watch.disconnect()
       removeEventListener('pointermove', move)
-      removeEventListener('click', click)
-      removeEventListener('scroll', wake)
+      removeEventListener('click', tap)
+      removeEventListener('scroll', scrolled)
+      handle.removeEventListener('pointerdown', grab)
+      handle.removeEventListener('pointerup', drop)
+      handle.removeEventListener('pointercancel', drop)
+      ink.dispose()
       renderer.dispose()
     },
   }
