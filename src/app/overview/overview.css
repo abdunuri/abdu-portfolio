@@ -1,0 +1,67 @@
+/* The still page. The left side holds the dawn sky, the right side is plain and quick to read. */
+.overview { --soft: #565a86; min-height: 100svh; display: grid; grid-template-columns: minmax(21rem, 0.72fr) minmax(0, 1.28fr); background: #f4f3fc; color: var(--ink); font-size: 1.05rem; }
+.overview .who { background: #7a4a94; color: #fff; }
+.overview .card { position: sticky; top: 0; min-height: 100svh; display: grid; align-content: start; gap: 1.5rem; padding: clamp(2rem, 7vh, 4.5rem) var(--edge) 6rem; background: radial-gradient(24rem 9rem at 85% 103%, #fff1dc, #f0a68c 38%, transparent), linear-gradient(#1b1a55, #3b2f86 48%, #7a4a94); }
+.overview h1 { font-size: clamp(2.8rem, 4.6vw, 4.6rem); }
+.overview .lead { font-size: 1.35rem; }
+.overview dl { display: grid; gap: 0.8rem; }
+.overview dt { font-weight: 640; }
+.overview dd { margin: 0; }
+.overview .actions, .overview .links { justify-content: flex-start; margin: 0; }
+.overview .links { gap: 0 1.4rem; }
+
+.overview main { display: grid; gap: 3.2rem; padding: clamp(2rem, 7vh, 4.5rem) var(--edge) 4rem; max-width: 62rem; }
+.overview h2 { font-size: 2.1rem; margin-bottom: 1.2rem; }
+.overview h3 { font-size: 1.25rem; }
+.overview main .status { color: var(--soft); font-weight: 500; }
+.overview main p + p { margin-top: 0.4rem; }
+.overview main a:not(.go) { color: #3d2fa8; font-weight: 600; }
+.overview .tech { color: var(--soft); font-size: 0.98rem; }
+.overview .projects { display: grid; gap: 1.8rem; }
+.overview .projects li { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 1.4rem; align-items: start; }
+.overview img { display: block; width: 100%; height: auto; border-radius: 0.8rem; transition: scale 0.3s; }
+.overview .projects li > a { overflow: clip; border-radius: 0.8rem; }
+.overview .projects li > a:hover img { scale: 1.05; }
+.overview .entry + .entry { margin-top: 1.4rem; }
+.overview main .go { background: var(--ink); color: #fff; }
+.overview main .go:hover { background: #2c2f7d; }
+.overview main .go.plain { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); font-family: inherit; font-size: inherit; line-height: inherit; border: 0; cursor: pointer; }
+.overview main .go.plain:hover { background: #e4e2f6; }
+.overview main :focus-visible { outline-color: var(--ink); }
+.overview .paper { display: none; }
+
+@media (max-width: 860px) {
+  .overview { display: block; }
+  .overview .card { position: static; min-height: 0; gap: 1.2rem; }
+  .overview h1 { font-size: clamp(2.6rem, 11vw, 4.6rem); }
+}
+@media (max-width: 560px) {
+  .overview .projects { gap: 2.4rem; }
+  .overview .projects li { display: block; }
+  .overview .projects li > a { float: left; width: 5rem; margin-right: 1rem; }
+  .overview .projects img { aspect-ratio: 1; object-fit: cover; }
+  .overview .projects h3 { padding-top: 0.4rem; }
+  .overview .projects p:not(.status) { clear: left; padding-top: 0.5rem; }
+  .overview .projects p + p:not(.status) { margin-top: 0; }
+}
+@media (min-width: 861px) and (max-height: 760px) {
+  .overview .card { position: static; }
+}
+
+@media print {
+  @page { margin: 14mm; }
+  html { background: #fff; }
+  .overview { display: block; background: none; font-size: 10pt; line-height: 1.4; }
+  .overview .who, .overview .card { background: none; color: #000; min-height: 0; }
+  .overview .card, .overview main { position: static; padding: 0; gap: 0.7rem; max-width: none; }
+  .overview main { margin-top: 1.2rem; }
+  .overview h1 { font-size: 26pt; }
+  .overview h2 { font-size: 15pt; margin-bottom: 0.4rem; }
+  .overview h3, .overview .lead { font-size: 11.5pt; }
+  .overview dl > div { display: flex; gap: 0.6rem; }
+  .overview .projects, .overview .entry + .entry { gap: 0.6rem; margin-top: 0.6rem; }
+  .overview .projects li { display: block; break-inside: avoid; }
+  .overview .entry { break-inside: avoid; }
+  .overview .projects li > a, .overview .actions { display: none; }
+  .overview .paper { display: block; }
+}

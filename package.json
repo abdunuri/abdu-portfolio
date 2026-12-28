@@ -12,26 +12,20 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@radix-ui/react-tooltip": "^1.2.9",
-    "@tailwindcss/postcss": "^4.3.0",
-    "clsx": "^2.1.1",
-    "framer-motion": "^12.40.0",
-    "lucide-react": "^1.17.0",
-    "next": "^16.2.7",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
-    "react-intersection-observer": "^10.0.3",
-    "tailwind-merge": "^3.6.0"
+    "@fontsource-variable/funnel-display": "^6.0.0",
+    "@fontsource-variable/funnel-sans": "^6.0.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
-    "@types/node": "^25.9.2",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "autoprefixer": "^10.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "eslint": "^9.39.4",
-    "eslint-config-next": "^16.2.7",
-    "postcss": "^8.5.15",
-    "tailwindcss": "^4.3.0",
+    "eslint-config-next": "^16.5.3",
     "typescript": "^6.0.3"
   }
 }
