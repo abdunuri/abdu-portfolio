@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 
+/** The film curve and the step to screen colour. Phones apply it in each material, so they need no extra passes. */
+export const film = /* glsl */ `
+vec3 film(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+vec3 onScreen(vec3 c) { return pow(film(c * .8), vec3(1. / 2.2)); }`
+
 const vertexShader = 'varying vec2 uv_; void main() { uv_ = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }'
 const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
   new THREE.ShaderMaterial({ vertexShader, fragmentShader: 'varying vec2 uv_;\n' + fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending })
@@ -47,7 +52,7 @@ export function createLens(samples: number) {
       vec2 px = 4. / size;
       return (texture2D(shafts, uv_ + px * vec2(1., .4)).rgb + texture2D(shafts, uv_ + px * vec2(-1., -.4)).rgb + texture2D(shafts, uv_ + px * vec2(-.4, 1.)).rgb + texture2D(shafts, uv_ + px * vec2(.4, -1.)).rgb) * .25;
     }
-    vec3 film(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+    ${film}
     void main() {
       vec3 c = texture2D(map, uv_).rgb;
       c += texture2D(bloom, uv_).rgb * .085 + beam() * beams;
@@ -57,7 +62,7 @@ export function createLens(samples: number) {
       c = mix(c * room / (room + level), shade, q * .3);
       vec2 e = uv_ - .5;
       c *= 1. - dot(e, e) * .55;
-      c = pow(film(c * .8), vec3(1. / 2.2));
+      c = onScreen(c);
       c += (fract(sin(dot(gl_FragCoord.xy + time, vec2(12.9898, 78.233))) * 43758.5453) - .5) * .022;
       gl_FragColor = vec4(c, 1.);
     }`, {

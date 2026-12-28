@@ -1,7 +1,34 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { isLite } from '@/scene/lite'
 import type { World } from '@/scene/world'
+
+/** Open the page with ?fps to see how fast this device draws it, at rest and while scrolling. */
+function readout(report: () => string) {
+  const box = document.createElement('div')
+  box.className = 'fps'
+  document.body.append(box)
+  let last = 0, frame = 0, shown = 0, y = scrollY, movedAt = -1e9
+  const recent: number[] = [], scrolling: number[] = []
+  const fps = (list: number[]) => (list.length > 5 ? Math.round((1000 * list.length) / list.reduce((a, b) => a + b, 0)) : '-')
+  const tick = (now: number) => {
+    frame = requestAnimationFrame(tick)
+    const gap = now - last
+    last = now
+    if (gap > 1000) return
+    if (scrollY !== y) { y = scrollY; movedAt = now }
+    recent.push(gap)
+    if (recent.length > 60) recent.shift()
+    if (now - movedAt < 150) { scrolling.push(gap); if (scrolling.length > 600) scrolling.shift() }
+    if (now - shown < 500) return
+    shown = now
+    const slow = [...scrolling].sort((a, b) => b - a)[Math.floor(scrolling.length * 0.05)]
+    box.textContent = `now ${fps(recent)} fps\nscrolling ${fps(scrolling)} fps\nslowest 5%: ${slow ? Math.round(slow) : '-'} ms\n${report()}`
+  }
+  frame = requestAnimationFrame(tick)
+  return () => { cancelAnimationFrame(frame); box.remove() }
+}
 
 /** Mounts the 3D world behind the page. Without WebGL the page keeps its painted skies and stays complete. */
 export default function Scene() {
@@ -14,6 +41,8 @@ export default function Scene() {
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
     const onLight = (e: Event) => world?.highlight((e as CustomEvent<number[] | null>).detail)
     addEventListener('world:highlight', onLight)
+    root.classList.toggle('lite', isLite())
+    const stopReadout = new URLSearchParams(location.search).has('fps') ? readout(() => world?.report() ?? 'loading') : undefined
 
     import('@/scene/world')
       .then(({ createWorld }) => {
@@ -26,6 +55,7 @@ export default function Scene() {
       gone = true
       removeEventListener('world:highlight', onLight)
       root.classList.remove('scene-ready')
+      stopReadout?.()
       world?.dispose()
     }
   }, [])

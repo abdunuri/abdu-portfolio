@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import { film } from './lens'
 import { noise } from './shapes'
 
 /** Smooth random texture that tiles, one value per channel. */
@@ -20,18 +21,21 @@ function grain() {
   return t
 }
 
-export function createAir(mirror: number) {
+/** With lite on, every surface writes finished screen colours, and does less to get there. */
+export function createAir(mirror: number, lite: boolean) {
+  const out = lite ? film : 'vec3 onScreen(vec3 c) { return c; }'
   const noises = grain()
   const shared = {
     low: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, high: { value: new THREE.Color() }, lamp: { value: new THREE.Color() },
     sun: { value: new THREE.Vector3(0, 0, -1) }, stars: { value: 0 }, time: { value: 0 }, noises: { value: noises },
   }
 
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 24), new THREE.ShaderMaterial({
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, uniforms: shared,
     vertexShader: 'varying vec3 ray; void main() { ray = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
     fragmentShader: /* glsl */ `
       uniform vec3 low, mid, high, lamp, sun; uniform float stars, time; uniform sampler2D noises; varying vec3 ray;
+      ${out}
       void main() {
         vec3 d = normalize(ray);
         float h = max(d.y, 0.);
@@ -44,20 +48,22 @@ export function createAir(mirror: number) {
         float band = texture2D(noises, vec2(p.x * .045 + time * .0012, p.y * .16)).r * .6 + texture2D(noises, vec2(p.x * .14 - time * .002, p.y * .5)).g * .4;
         float cloud = smoothstep(.52, .86, band) * smoothstep(.015, .12, h) * smoothstep(.75, .25, h);
         c = mix(c, mix(low, lamp, .25) * 1.08, cloud * (.4 + .3 * toSun) * (1. - stars * .55));
-        // Stars
+        if (stars > .01) {
         vec2 s = vec2(atan(d.x, d.z) * 38., asin(clamp(d.y, -1., 1.)) * 38.), cell = floor(s);
         vec4 n = fract(sin(vec4(dot(cell, vec2(12.9, 78.2)), dot(cell, vec2(39.3, 11.1)), dot(cell, vec2(73.1, 52.2)), dot(cell, vec2(26.6, 91.7)))) * 43758.5);
         float star = smoothstep(.11 * n.z + .02, 0., length(fract(s) - .2 - .6 * n.xy)) * step(.55, n.w);
         c += star * stars * smoothstep(.03, .3, h) * (.7 + .5 * sin(time * (1. + n.x * 2.) + n.y * 30.)) * vec3(.9, .95, 1.) * 1.6;
-        gl_FragColor = vec4(c, 1.);
+        }
+        gl_FragColor = vec4(onScreen(c), 1.);
       }`,
   }))
-  sky.renderOrder = -2
+  // Phones draw the sky last, only where nothing covers it.
+  sky.renderOrder = lite ? 3 : -2
 
   /* Flat-topped mountains, like the ambas of the highlands, fading into the haze. */
   const range = new THREE.Group()
   ;[150, 205, 270].forEach((radius, layer) => {
-    const n = 840, at: number[] = [], tall: number[] = [], index: number[] = []
+    const n = lite ? 300 : 840, at: number[] = [], tall: number[] = [], index: number[] = []
     const ridge = (k: number) => {
       const wave = (f: number, o: number) => { const x = k * f, i = Math.floor(x), t = x - i, s = t * t * (3 - 2 * t); return noise((i % f) + o) * (1 - s) + noise(((i + 1) % f) + o) * s }
       const table = Math.min(1, Math.max(0, (wave(15 + layer * 4, layer * 50) - 0.45) * 13))
@@ -76,6 +82,7 @@ export function createAir(mirror: number) {
       vertexShader: 'varying vec3 at; varying vec3 ray; void main() { at = position; vec4 w = modelMatrix * vec4(position, 1.); ray = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: /* glsl */ `
         uniform vec3 low, mid, high, lamp, sun; uniform float layer; uniform sampler2D noises; varying vec3 at, ray;
+        ${out}
         void main() {
           // Gullies and ledges on the rock, and mist lying along its foot.
           float a = atan(at.z, at.x);
@@ -84,10 +91,10 @@ export function createAir(mirror: number) {
           float mist = 1. - smoothstep(-1., 13. + layer * 8., at.y + (texture2D(noises, vec2(a * .16, .3)).b - .5) * 7.);
           vec3 c = mix(rock, low, clamp(mist * .92 + layer * .14, 0., 1.));
           c += lamp * pow(max(dot(normalize(ray), sun), 0.), 10.) * .14;
-          gl_FragColor = vec4(c, 1.);
+          gl_FragColor = vec4(onScreen(c), 1.);
         }`,
     }))
-    m.renderOrder = -1
+    m.renderOrder = lite ? 2 : -1
     m.frustumCulled = false
     range.add(m)
   })
@@ -96,31 +103,46 @@ export function createAir(mirror: number) {
     textureWidth: 512, textureHeight: 512, multisample: 0, clipBias: 0.002,
     shader: {
       name: 'water',
-      uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, ...shared },
+      uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, mirrored: { value: 1 }, ...shared },
       vertexShader: 'uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 at; void main() { vUv = textureMatrix * vec4(position, 1.); vec4 w = modelMatrix * vec4(position, 1.); at = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse, noises; uniform vec3 low, mid, high, lamp, sun; uniform float time; varying vec4 vUv; varying vec3 at;
+        uniform float mirrored;
+        ${out}
         void main() {
           vec3 v = at - cameraPosition;
           float far = length(v);
+${lite ? `
+          vec2 n = texture2D(noises, at.xz * .05 + vec2(time * .008, time * .012)).rg + texture2D(noises, at.xz * .19 - time * .013).ba - 1.;
+          vec2 uv = vUv.xy / vUv.w + n * vec2(.026, .06) / (1. + far * .018);
+          vec3 mirror = mirrored > .5 ? texture2D(tDiffuse, uv).rgb : onScreen(mix(low, mid, .45 + n.x * .4));` : `
           vec2 p = at.xz;
           vec2 n = texture2D(noises, p * .035 + vec2(time * .006, time * .01)).rg + texture2D(noises, p * .11 - vec2(time * .014, time * .004)).ba - 1.;
           n += (texture2D(noises, p * .42 + time * .02).rg - .5) * .45;
           float calm = 1. / (1. + far * .018);
           vec2 uv = vUv.xy / vUv.w + n * vec2(.022, .055) * calm;
-          vec3 mirror = texture2D(tDiffuse, uv).rgb * .6 + texture2D(tDiffuse, uv + vec2(0., .012)).rgb * .4;
+          vec3 mirror = texture2D(tDiffuse, uv).rgb * .6 + texture2D(tDiffuse, uv + vec2(0., .012)).rgb * .4;`}
           float grazing = pow(1. - clamp(-v.y / far, 0., 1.), 2.5);
           vec3 deep = mix(high, mid, .28) * .55;
-          vec3 c = mix(deep, mirror, .3 + .62 * grazing);
-          c = mix(c, low, smoothstep(45., 210., far));
+          vec3 c = mix(onScreen(deep), mirror, .3 + .62 * grazing);
+          c = mix(c, onScreen(low), smoothstep(45., 210., far));
           gl_FragColor = vec4(c, 1.);
         }`,
     },
   })
   water.rotation.x = -Math.PI / 2
+  if (lite) {
+    water.renderOrder = 1
+    water.getRenderTarget().texture.type = THREE.UnsignedByteType
+  }
+  // The mirror is a second drawing of the whole scene. It may be refreshed less often, or not at all.
+  const reflect = water.onBeforeRender
+  let turn = 0
+  const mirrorEvery = { value: lite ? 2 : 1 }
+  water.onBeforeRender = (...args) => { if (mirrorEvery.value && turn++ % mirrorEvery.value === 0) reflect.apply(water, args) }
   const group = new THREE.Group().add(sky, range, water)
   return {
-    group, water,
+    group, mirrorEvery,
     uniforms: shared,
     waterUniforms: (water.material as THREE.ShaderMaterial).uniforms,
     resize: (w: number, h: number) => water.getRenderTarget().setSize(Math.round(w * mirror), Math.round(h * mirror)),

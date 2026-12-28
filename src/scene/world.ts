@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { createAir } from './air'
 import { createBlocks } from './blocks'
 import { createLens } from './lens'
+import { isLite } from './lite'
 import { pack } from './shapes'
 import { shots } from './shots'
 
@@ -10,7 +11,24 @@ const RAD = Math.PI / 180
 const { clamp, lerp, damp } = THREE.MathUtils
 const ease = (x: number) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t) }
 
-export type World = { highlight: (towers: number[] | null) => void; dispose: () => void }
+/** Phones: how many pixels to draw at most, and how far to go down when that is still too many. */
+const PIXELS = 560_000
+const SHARPNESS = [1, 0.85, 0.72, 0.6]
+
+/** A soft glow around the light, in place of the desktop's glow passes. */
+function haloSprite() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const x = c.getContext('2d')!, g = x.createRadialGradient(64, 64, 0, 64, 64, 64)
+  for (const [at, a] of [[0, 1], [0.12, 0.85], [0.24, 0.42], [0.45, 0.14], [0.7, 0.04], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${a})`)
+  x.fillStyle = g
+  x.fillRect(0, 0, 128, 128)
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))
+  s.renderOrder = 5
+  return s
+}
+
+export type World = { highlight: (towers: number[] | null) => void; report: () => string; dispose: () => void }
 
 /** Each place stands further along the lake. */
 const spotOf = (i: number) => new THREE.Vector3(Math.sin(i * 1.15) * 15, 0, -i * 34)
@@ -20,23 +38,23 @@ const spotOf = (i: number) => new THREE.Vector3(Math.sin(i * 1.15) * 15, 0, -i *
  * and build the next place. Sections are the elements with data-shot, in the order of shots.ts.
  */
 export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], reduced: boolean, onReady: () => void): World {
-  const small = Math.min(screen.width, screen.height) < 800 || matchMedia('(pointer: coarse)').matches
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+  const small = Math.min(screen.width, screen.height) < 800, lite = isLite()
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: lite, stencil: false, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.NoToneMapping
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace
-  renderer.shadowMap.enabled = true
+  renderer.shadowMap.enabled = !lite
   renderer.shadowMap.type = THREE.PCFShadowMap
 
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 900)
   const fog = new THREE.FogExp2('#fff', 0.0085)
   scene.fog = fog
-  const air = createAir(small ? 0.3 : 0.45)
+  const air = createAir(lite ? 0.36 : small ? 0.3 : 0.45, lite)
   scene.add(air.group)
-  const lens = createLens(small ? 2 : 4)
+  const lens = lite ? null : createLens(small ? 2 : 4)
 
   const key = new THREE.DirectionalLight('#fff', 2)
-  key.castShadow = true
+  key.castShadow = !lite
   key.shadow.mapSize.setScalar(small ? 1024 : 2048)
   key.shadow.bias = -0.0006
   key.shadow.normalBias = 0.04
@@ -49,28 +67,36 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   const lamp = new THREE.PointLight('#fff', 34, 0, 1.7)
   const orb = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ fog: false }))
   scene.add(key, key.target, fill, lamp, orb)
+  const glow = lite ? haloSprite() : null
+  if (glow) scene.add(glow)
 
-  let width = 1, height = 1, tall = false, ratio = Math.min(devicePixelRatio, small ? 1.6 : 1.75)
+  let level = 0
+  let width = 1, height = 1, tall = false, ratio = Math.min(devicePixelRatio, small ? 1.6 : 1.75), screenful = 1
   let blocks: ReturnType<typeof createBlocks> | undefined
   const build = () => {
     if (blocks) { scene.remove(blocks.mesh); blocks.dispose() }
     const { texture, count } = pack(shots.map((s) => s.shape(tall)))
-    blocks = createBlocks(texture, count, !small)
+    blocks = createBlocks(texture, count, lite, small)
     scene.add(blocks.mesh)
   }
 
   /* Layout */
   type View = { far: number; x: number; y: number; words: THREE.Vector4; scrolls: number }
   let spans: [number, number][] = [], views: View[] = []
-  const words = sections.map((el) => el.querySelector<HTMLElement>('.words')!)
+  const words = sections.map((el) => el.querySelector<HTMLElement>('.words')!), rail = document.querySelector<HTMLElement>('.rail')
+  const ruler = document.createElement('div')
+  ruler.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:100svh'
+  document.body.append(ruler)
   const measure = () => {
     const w = document.documentElement.clientWidth, h = canvas.clientHeight || innerHeight, upright = w / h < 0.95
+    // The height with the browser's bars showing. Unlike innerHeight it does not change while scrolling.
+    screenful = ruler.offsetHeight || innerHeight
     if (upright !== tall || !blocks) { tall = upright; build() }
     if (w !== width || h !== height) { width = w; height = h; resize() }
-    spans = sections.map((el) => { const top = el.getBoundingClientRect().top + scrollY; return [top, Math.max(top, top + el.offsetHeight - innerHeight)] })
+    spans = sections.map((el) => { const top = el.getBoundingClientRect().top + scrollY; return [top, Math.max(top, top + el.offsetHeight - screenful)] })
     views = shots.map((s, i) => {
       const frame = { ...s.wide, ...(tall ? s.tall : {}) }, panel = sections[i].querySelector<HTMLElement>('.panel')!
-      const over = panel.offsetHeight - innerHeight
+      const over = panel.offsetHeight - screenful
       panel.classList.toggle('long', over > 2)
       const p = panel.getBoundingClientRect(), r = words[i].getBoundingClientRect()
       const box = { l: r.left / width, r: r.right / width, t: (r.top - p.top) / height, b: (r.bottom - p.top) / height }
@@ -82,6 +108,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
         for (const o of [right, left]) if (o.r - o.l > 0.42 && box.t < 0.5) area = o
       }
       if (s.id === 'contact') area = { l: 0, r: 1, t: 0, b: 1 }
+      if (lite) words[i].style.setProperty('--shade', s.sky[2])
       const t = 2 * Math.tan((FOV * RAD) / 2)
       return {
         far: Math.max(frame.fit[1] / (t * (area.b - area.t)), frame.fit[0] / (t * (width / height) * (area.r - area.l))),
@@ -92,21 +119,28 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     dirty = true
   }
   const resize = () => {
+    if (lite) ratio = clamp(Math.sqrt(PIXELS / (width * height)), 0.85, Math.min(devicePixelRatio, 1.5)) * SHARPNESS[level]
     renderer.setPixelRatio(ratio)
     renderer.setSize(width, height, false)
     camera.aspect = width / height
-    lens.resize(width, height, ratio)
+    lens?.resize(width, height, ratio)
     air.resize(width * ratio, height * ratio)
   }
   /** Scroll position as a shot number. Whole numbers mean the section is resting on screen. */
-  const progress = () => {
-    const y = scrollY
+  const step = (to: number) => {
+    level = to
+    air.mirrorEvery.value = [2, 3, 0, 0][level]
+    air.waterUniforms.mirrored.value = Number(level < 2)
+    resize()
+  }
+
+  const progress = (y: number) => {
     for (let i = 0; i < spans.length; i++) if (y <= spans[i][1]) return i === 0 || y >= spans[i][0] ? i : i - 1 + (y - spans[i - 1][1]) / (spans[i][0] - spans[i - 1][1])
     return spans.length - 1
   }
 
   /* State */
-  let calm = reduced, dirty = true, dead = false, start = 0, last = 0, frame = 0, frames = 0, slow = 0, at = 0, first = true
+  let calm = reduced, rested = 0, dirty = true, dead = false, start = 0, last = 0, frame = 0, frames = 0, slow = 0, at = 0, first = true, sum = 0, late = 0, count = 0, before = 0, settled = false, moved = 0
   const hand = { x: 0, y: 0, sx: 0, sy: 0, on: 0, seen: 0 }, pulse = { age: 99 }
   const lift = new Array<number>(8).fill(0)
   let chosen: number[] | null = null
@@ -123,12 +157,17 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     frame = requestAnimationFrame(tick)
     stamp /= 1000
     if (!start) start = stamp
+    // Read the page once, before anything is written to it.
+    const y = scrollY
     const time = calm ? 0 : stamp - start, dt = clamp(stamp - last, 0.001, 0.1)
     last = stamp
-    const goal = calm ? Math.round(progress()) : progress()
-    if (calm && !dirty && goal === at) return
+    const goal = calm ? Math.round(progress(y)) : progress(y)
+    if (calm && !dirty && goal === at && frames > 1) return
+    if (Math.abs(goal - at) > 0.0005 || stamp - hand.seen < 1 || pulse.age < 2.5 || stamp - start < 4) moved = stamp
+    // At rest a phone draws every other frame, which keeps it cool. Any touch or scroll brings all of them back.
+    if (lite && stamp - moved > 0.6 && ++rested % 2) return
     dirty = false
-    at = calm || first ? goal : damp(at, goal, 5.5, dt)
+    at = calm || first ? goal : damp(at, goal, lite ? 9 : 5.5, dt)
     if (Math.abs(goal - at) < 0.0005) at = goal
     first = false
 
@@ -160,7 +199,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(far).add(target)
     camera.position.y = Math.max(0.7, camera.position.y)
     camera.lookAt(target)
-    const reading = (k: number, view: View) => clamp((scrollY - spans[k][0]) / height, 0, view.scrolls)
+    const reading = (k: number, view: View) => clamp((y - spans[k][0]) / height, 0, view.scrolls)
     camera.setViewOffset(width, height, -lerp(v0.x, v1.x, f) * width, -lerp(v0.y, v1.y, f) * height, width, height)
     camera.updateMatrixWorld()
 
@@ -197,6 +236,19 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     u.haze.value.copy(sky.low.value).lerp(sky.mid.value, 0.3)
     fill.color.copy(sky.mid.value).lerp(c2.set('#ffffff'), 0.25)
     fill.groundColor.copy(sky.high.value).lerp(sky.low.value, 0.35)
+    if (lite) {
+      u.keyWay.value.copy(key.position).sub(key.target.position).normalize()
+      u.keyLight.value.copy(key.color).multiplyScalar(key.intensity)
+      u.lampAt.value.copy(orb.position)
+      u.lampLight.value.copy(lamp.color).multiplyScalar(lamp.intensity)
+      u.skyLight.value.copy(fill.color).multiplyScalar(fill.intensity)
+      u.waterLight.value.copy(fill.groundColor).multiplyScalar(fill.intensity)
+      u.air.value.copy(fog.color)
+      orb.material.color.setRGB(1, 0.99, 0.96)
+      glow!.position.copy(orb.position)
+      glow!.scale.setScalar(orb.scale.x * 9)
+      glow!.material.color.copy(sky.lamp.value)
+    }
     air.follow(camera.position.x, camera.position.z)
 
     /* Hand and pulse */
@@ -220,6 +272,7 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
         el.style.translate = shown === 1 || calm ? '' : `0 ${Math.round((at < k ? 1 : -1) * (1 - shown) * 34)}px`
       }
     })
+    if (lens) {
     const q = lens.uniforms
     ;[[i, v0], [i + 1, v1]].forEach(([k, view], n) => q.words.value[n].copy((view as View).words).setY((view as View).words.y + reading(k as number, view as View) * height))
     q.quiet.value.set(Number(words[i].style.opacity), Number(words[i + 1].style.opacity))
@@ -228,18 +281,35 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
     v.copy(orb.position).project(camera)
     lens.sun.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5)
     q.beams.value = 1.15 * clamp(1.6 - Math.max(Math.abs(v.x), Math.abs(v.y)), 0, 1)
-    document.documentElement.style.setProperty('--way', String(Math.round((at / (shots.length - 1)) * 1000) / 1000))
+    }
+    // Set on the bar itself: a value on the root would restyle the whole page every frame.
+    const way = String(Math.round((at / (shots.length - 1)) * 500) / 500)
+    if (rail && rail.style.getPropertyValue('--way') !== way) rail.style.setProperty('--way', way)
     const now = sections[Math.round(at)].dataset.shot!
     if (document.documentElement.dataset.at !== now) {
       document.documentElement.dataset.at = now
       dispatchEvent(new CustomEvent('world:at', { detail: now }))
     }
 
-    renderer.setRenderTarget(lens.raw)
+    if (lens) renderer.setRenderTarget(lens.raw)
     renderer.render(scene, camera)
-    lens.render(renderer)
+    lens?.render(renderer)
     if (++frames === 2) onReady()
 
+    if (lite) {
+      // Judge a phone on stretches of moving frames, so one hiccup changes nothing, and step down until it keeps up.
+      if (stamp - start > 1.5 && stamp - moved < 0.3 && dt < 0.5 && !settled && !document.hidden) { sum += dt; late += Number(dt > 0.021); count++ }
+      if (count === 36) {
+        const average = sum / count, slow = late > 14, last = level === SHARPNESS.length - 1
+        if (slow && !level) before = average
+        if (slow && !last) step(level + 1)
+        else if (slow && average > 0.045) { calm = true; dirty = true }
+        // Some phones hold every page at 30 frames to save power. Fewer pixels can't change that, so give them back.
+        else if (slow && average > before * 0.95) { settled = true; step(1) }
+        sum = late = count = 0
+      }
+      return
+    }
     // When a device can't keep up, drop resolution first, then stop the movement.
     if (frames > 20 && !document.hidden) {
       slow = dt > 0.026 ? slow + 1 : Math.max(0, slow - 2)
@@ -271,10 +341,15 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
   watch.observe(document.body)
   watch.observe(canvas)
   measure()
-  frame = requestAnimationFrame(tick)
+  // Let the browser build the shaders in the background, so the page does not freeze on arrival.
+  renderer.compileAsync(scene, camera).catch(() => {}).then(() => { if (!dead) frame = requestAnimationFrame(tick) })
 
   return {
     highlight: (towers) => { chosen = towers; dirty = true },
+    report: () => {
+      const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info')
+      return `${lite ? `phone version, step ${level + 1} of ${SHARPNESS.length}` : 'desktop version'}${calm ? ', movement off' : ''}\n${canvas.width} x ${canvas.height}\n${gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)}`
+    },
     dispose: () => {
       dead = true
       cancelAnimationFrame(frame)
@@ -286,7 +361,8 @@ export function createWorld(canvas: HTMLCanvasElement, sections: HTMLElement[], 
       removeEventListener('scroll', wake)
       blocks?.dispose()
       air.dispose()
-      lens.dispose()
+      lens?.dispose()
+      ruler.remove()
       renderer.dispose()
     },
   }

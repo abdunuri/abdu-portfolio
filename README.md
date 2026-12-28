@@ -27,9 +27,10 @@ Vercel builds and deploys `main`.
 | Sky, mountains and water | `src/scene/air.ts` |
 | Glow, shafts of light, film tone, quiet areas behind words | `src/scene/lens.ts` |
 | Scrolling, layout, input, slowing down on weak devices | `src/scene/world.ts` |
+| Which devices get the light phone version | `src/scene/lite.ts` |
 
 To add a project: add it to `projects`, add a `<Shot>` in `page.tsx`, write a shape for it, and add a shot with the same `id` at the same position in `shots.ts`.
 
-All blocks are one draw call. Their places live in a texture, and the vertex shader moves them from one shape to the next. Phones get lighter reflections, shadows and resolution. If a device still can't keep up, resolution drops first, then the movement stops. With reduced motion turned on, the page cuts between places instead of flying. Without WebGL or JavaScript, the same content stands on painted skies.
+All blocks are one draw call. Their places live in a texture, and the vertex shader moves them from one shape to the next. Phones and tablets draw the same places in one light pass: plain boxes lit per corner, no shadows or glow passes, and a small mirror refreshed every second frame. If a device still can't keep up, resolution and then the mirror go first, and movement stops last. Open the page with `?fps` to see the frame rate on a device. With reduced motion turned on, the page cuts between places instead of flying. Without WebGL or JavaScript, the same content stands on painted skies.
 
 Built with Next.js, TypeScript and Three.js. Type is Funnel Display and Funnel Sans, and `src/scene/slats.json` holds the letters of the name cut into columns from [Funnel Display](https://github.com/google/fonts/tree/main/ofl/funneldisplay) (SIL Open Font License).

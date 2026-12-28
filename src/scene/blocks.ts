@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { film } from './lens'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 /** Reads a block out of the texture for the shape before and the shape after, and flies it from one to the other. */
@@ -62,22 +63,46 @@ const place = /* glsl */ `
 float bEdge = min(.07, .32 * min(bSize.x, min(bSize.y, bSize.z)));
 vec3 transformed = bPlace + spin(bTurn, sign(position) * max(vec3(0.), bSize * .5 - bEdge) + normal * bEdge);`
 
-export type BlockUniforms = ReturnType<typeof createBlocks>['uniforms']
+/** Phones: plain boxes, lit once per corner, in one pass. */
+const lightVertex = head + /* glsl */ `
+uniform vec3 keyWay, keyLight, lampAt, lampLight, skyLight, waterLight, haze, lamp, air;
+varying vec3 vColour;
+void main() {
+  block();
+  vec3 at = bPlace + spin(bTurn, position * bSize), n = spin(bTurn, normal), toLamp = lampAt - at, eye = cameraPosition - at;
+  float far = length(toLamp), away_ = length(eye);
+  vec3 light = mix(waterLight, skyLight, n.y * .5 + .5) * .85 + keyLight * max(dot(n, keyWay), 0.) + lampLight * max(dot(n, toLamp) / far, 0.) / pow(max(far, .1), 1.7);
+  float rim = pow(1. - abs(dot(eye / away_, n)), 3.);
+  // Corners near the water sit in a little shade, which stands in for real shadows.
+  vec3 c = bTint * light * .3183 * (.72 + .28 * smoothstep(0., 5., at.y)) + bTint * lamp * bGlow + haze * rim * .45;
+  float fogged = away_ * .0085;
+  vColour = mix(air, c, exp(-fogged * fogged));
+  gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.);
+}`
 
-export function createBlocks(texture: THREE.Texture, count: number, fine: boolean) {
+export function createBlocks(texture: THREE.Texture, count: number, lite: boolean, small: boolean) {
   const uniforms = {
     parts: { value: texture }, mixing: { value: 0 }, time: { value: 0 }, moving: { value: 1 }, shape: { value: new THREE.Vector2(0, 0) },
     fromAt: { value: new THREE.Vector3() }, toAt: { value: new THREE.Vector3() }, touch: { value: new THREE.Vector3(0, -99, 0) },
     pulse: { value: new THREE.Vector4(0, 0, 0, 0) }, lift: { value: new Array<number>(8).fill(0) },
     haze: { value: new THREE.Color() }, lamp: { value: new THREE.Color() },
+    keyWay: { value: new THREE.Vector3(0, 1, 0) }, keyLight: { value: new THREE.Color() }, lampAt: { value: new THREE.Vector3() }, lampLight: { value: new THREE.Color() },
+    skyLight: { value: new THREE.Color() }, waterLight: { value: new THREE.Color() }, air: { value: new THREE.Color() },
   }
   const geometry = new THREE.InstancedBufferGeometry()
-  const box = new RoundedBoxGeometry(1, 1, 1, fine ? 2 : 1, 0.2)
+  const box = lite ? new THREE.BoxGeometry(1, 1, 1) : new RoundedBoxGeometry(1, 1, 1, small ? 1 : 2, 0.2)
   geometry.index = box.index
   geometry.setAttribute('position', box.attributes.position)
   geometry.setAttribute('normal', box.attributes.normal)
   geometry.setAttribute('id', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i), 1))
   geometry.instanceCount = count
+
+  if (lite) {
+    const material = new THREE.ShaderMaterial({ uniforms, vertexShader: lightVertex, fragmentShader: `varying vec3 vColour;\n${film}\nvoid main() { gl_FragColor = vec4(onScreen(vColour), 1.); }` })
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.frustumCulled = false
+    return { mesh, uniforms, dispose: () => { geometry.dispose(); material.dispose(); texture.dispose() } }
+  }
 
   const material = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0 })
   material.onBeforeCompile = (s) => {
