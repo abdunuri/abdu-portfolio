@@ -104,7 +104,7 @@ export const projects: Project[] = [
   },
 ]
 
-/** Skills with at least one project above behind them. Choosing one lights up those projects on the shelf. */
+/** Skills with at least one project above behind them. Choosing one raises their towers. */
 export const provenSkills = [
   'Next.js', 'TypeScript', 'Python', 'Playwright', 'Telegram Bot API',
   'Tailwind CSS', 'Prisma', 'PostgreSQL', 'MongoDB', 'Express', 'Gemini API', 'Flask', 'Vitest',
@@ -116,7 +116,7 @@ export const otherSkills = [
 
 export const experience = [
   {
-    role: 'Freelance automation and full-stack developer',
+    role: 'Freelance automation and full‑stack developer',
     period: '2024 to now',
     body: 'Scraping tools, booking automation, order systems and Telegram bots for clients. 100% Job Success and a 5-star rating on Upwork.',
   },

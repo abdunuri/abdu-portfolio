@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next'
-import '@fontsource-variable/shantell-sans/full.css'
-import '@fontsource/alegreya-sans/latin-400.css'
-import '@fontsource/alegreya-sans/latin-700.css'
+import '@fontsource-variable/funnel-display/index.css'
+import '@fontsource-variable/funnel-sans/index.css'
 import './globals.css'
 import { site } from '@/data'
 
@@ -21,12 +20,12 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/',
     siteName: site.name,
-    images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'The name Abdulaziz Nuri drawn in ink, with colour only around the small sun that dots the last i' }],
+    images: [{ url: '/og-image.jpg', width: 1200, height: 630, alt: 'The name Abdulaziz Nuri built from tall blocks standing on a lake at dawn, with a small sun as the dot of the last i' }],
   },
-  twitter: { card: 'summary_large_image', title: site.title, description: site.description, images: ['/og-image.png'] },
+  twitter: { card: 'summary_large_image', title: site.title, description: site.description, images: ['/og-image.jpg'] },
 }
 
-export const viewport: Viewport = { themeColor: '#f8f9ff' }
+export const viewport: Viewport = { themeColor: '#12143f' }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

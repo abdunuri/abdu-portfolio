@@ -10,7 +10,7 @@ export default function Skills() {
   const [chosen, setChosen] = useState<string | null>(null)
 
   useEffect(() => {
-    dispatchEvent(new CustomEvent('world:highlight', { detail: chosen ? uses(chosen).map((p) => p.id) : null }))
+    dispatchEvent(new CustomEvent('world:highlight', { detail: chosen ? uses(chosen).map((p) => projects.indexOf(p)) : null }))
   }, [chosen])
 
   return (
@@ -26,7 +26,7 @@ export default function Skills() {
         {chosen
           ? <>{chosen} is in {list.formatToParts(uses(chosen).map((p) => p.title)).map((part, i) =>
               part.type === 'element' ? <a key={i} href={`#${projects.find((p) => p.title === part.value)!.id}`}>{part.value}</a> : part.value)}.</>
-          : 'Pick a skill to light up the projects that use it.'}
+          : 'Each tower is a project. Pick a skill to raise the ones that use it.'}
       </p>
       <p className="small">I also work with {list.format(otherSkills)}.</p>
     </>
